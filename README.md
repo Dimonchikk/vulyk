@@ -16,7 +16,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-5fa04e?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Claude](https://img.shields.io/badge/Claude-Code%20%D0%B0%D0%B1%D0%BE%20API-d97757?logo=claude&logoColor=white)](#встановлення)
 
-### [⬇️ Завантажити для Windows](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk-setup.exe) · [⬇️ Завантажити для Mac](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk.zip) · [Встановлення](#встановлення) · [Можливості](#можливості) · [Доступи](#до-чого-агенти-мають-доступ) · [Сайт](https://dimonchikk.github.io/vulyk/)
+### [⬇️ Завантажити для Windows](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk-setup.exe) · [⬇️ Завантажити для Mac](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk-mac.dmg) · [Встановлення](#встановлення) · [Можливості](#можливості) · [Доступи](#до-чого-агенти-мають-доступ) · [Сайт](https://dimonchikk.github.io/vulyk/)
 
 ---
 
@@ -73,13 +73,17 @@
 
 «Вулик» живе біля годинника. Щоб закрити його повністю, клацніть значок правою кнопкою і виберіть «Вийти». Для оновлення просто запустіть новий встановлювач: завдання й налаштування збережуться.
 
-### Mac
+### Mac (macOS 13.5 і новіші, Apple Silicon та Intel)
 
-1. Встановіть [Node.js](https://nodejs.org) версії 20 або новішої.
-2. Завантажте **[Vulyk.zip](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk.zip)**, розпакуйте й двічі клацніть `Start Vulyk.command`.
-3. Якщо Mac попередить про файл з інтернету, дозвольте його в «Системні параметри → Приватність і безпека».
+1. Завантажте **[Vulyk-mac.dmg](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk-mac.dmg)**, відкрийте й перетягніть «Вулик» у «Програми». Node.js уже всередині.
+2. Відкрийте «Вулик». Mac попередить, що не може перевірити програму: у неї немає платного підпису Apple. Закрийте попередження, відкрийте «Системні параметри → Приватність і безпека» і натисніть «Усе одно відкрити». Це треба зробити один раз.
+3. Натисніть «Підключити Claude». Без підключення працює демо.
 
-Архів працює і на Windows: потрібен Node.js, запуск через `Start Vulyk.bat`.
+Червона кнопка лише ховає вікно, агенти працюють далі. Щоб закрити програму повністю, натисніть Cmd+Q. Для оновлення замініть «Вулик» у «Програмах» новим: завдання й налаштування збережуться.
+
+### Без встановлення
+
+Для архіву **[Vulyk.zip](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk.zip)** потрібен [Node.js](https://nodejs.org) версії 20 або новішої. Розпакуйте й двічі клацніть `Start Vulyk.command` на Mac або `Start Vulyk.bat` на Windows.
 
 ### Підключення Claude
 
@@ -107,6 +111,6 @@
 
 ## Дані
 
-Усе зберігається на вашому комп'ютері: після встановлювача в `%LOCALAPPDATA%\Vulyk`, в архіві в папці `data`. Там лежить і API-ключ у відкритому вигляді, якщо ви його додали. Не передавайте цю папку іншим. Опис завдання, прочитані файли й текст сторінок надсилаються до Claude.
+Усе зберігається на вашому комп'ютері: на Windows у `%LOCALAPPDATA%\Vulyk`, на Mac у `~/Library/Application Support/Vulyk`, в архіві в папці `data`. Там лежить і API-ключ у відкритому вигляді, якщо ви його додали. Не передавайте цю папку іншим. Опис завдання, прочитані файли й текст сторінок надсилаються до Claude.
 
-Перевірка коду: `npm test`. Встановлювач для Windows збирає `installer/build.ps1`.
+Перевірка коду: `npm test`. Встановлювач для Windows збирає `installer/build.ps1`, програму для Mac `installer/mac/build.sh`.

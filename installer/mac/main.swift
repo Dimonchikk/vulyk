@@ -78,14 +78,11 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
 
     // Сервер цієї ж програми, який лишився після аварійного закриття.
     func stopLeftovers() {
-        let ps = Process(), pipe = Pipe()
-        ps.executableURL = URL(fileURLWithPath: "/bin/ps"); ps.arguments = ["-axo", "pid=,comm="]; ps.standardOutput = pipe
-        guard (try? ps.run()) != nil else { return }
-        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let pids = text.split(separator: "\n").compactMap { line -> pid_t? in
-            let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
-            return parts.count == 2 && parts[1].trimmingCharacters(in: .whitespaces) == node ? pid_t(parts[0]) : nil
-        }
+        var all = [pid_t](repeating: 0, count: 8192), path = [CChar](repeating: 0, count: 4096)
+        let count = Int(proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size)))
+        guard let real = realpath(node, nil) else { return }
+        let own = String(cString: real); free(real)
+        let pids = all.prefix(max(0, count)).filter { $0 > 0 && proc_pidpath($0, &path, UInt32(path.count)) > 0 && String(cString: path) == own }
         pids.forEach { kill($0, SIGTERM) }
         for _ in 0..<30 where pids.contains(where: { kill($0, 0) == 0 }) { usleep(100_000) }
         pids.forEach { kill($0, SIGKILL) }
