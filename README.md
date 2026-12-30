@@ -16,7 +16,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-5fa04e?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Claude](https://img.shields.io/badge/Claude-Code%20%D0%B0%D0%B1%D0%BE%20API-d97757?logo=claude&logoColor=white)](#встановлення)
 
-### [⬇️ Завантажити для Windows](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk-setup.exe) · [Для Mac](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk.zip) · [Встановлення](#встановлення) · [Можливості](#можливості) · [Доступи](#до-чого-агенти-мають-доступ) · [Сайт](https://dimonchikk.github.io/vulyk/)
+### [⬇️ Завантажити для Windows](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk-setup.exe) · [⬇️ Завантажити для Mac](https://github.com/Dimonchikk/vulyk/releases/latest/download/Vulyk.zip) · [Встановлення](#встановлення) · [Можливості](#можливості) · [Доступи](#до-чого-агенти-мають-доступ) · [Сайт](https://dimonchikk.github.io/vulyk/)
 
 ---
 
