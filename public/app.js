@@ -101,6 +101,26 @@ function section(name, key, build) {
   if (s.key === k) return;
   s.key = k; s.node.replaceChildren(...[build(s.node)].flat().filter(Boolean));
 }
+// Проста розмітка звітів. Усе вставляється лише як текст, тож HTML від агента не виконується.
+const inline = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(t => /^\*\*.+\*\*$/.test(t) ? el('strong', { textContent: t.slice(2, -2) }) : /^`.+`$/.test(t) ? el('code', { textContent: t.slice(1, -1) }) : t);
+function rich(text) {
+  const out = []; let list = null, para = null;
+  for (const line of text.split('\n')) {
+    const item = line.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)/), head = line.match(/^#{1,6}\s+(.*)/);
+    if (item) {
+      const tag = item[1] ? 'OL' : 'UL'; para = null;
+      if (list?.tagName !== tag) { list = el(tag); if (item[1]) list.start = Number(item[1]); out.push(list); }
+      list.append(el('li', {}, ...inline(item[2])));
+    } else if (!line.trim()) para = null;
+    else {
+      list = null;
+      if (head) { para = null; out.push(el('p', {}, el('strong', {}, ...inline(head[1])))); }
+      else if (para) para.append('\n', ...inline(line));
+      else out.push(para = el('p', {}, ...inline(line)));
+    }
+  }
+  return out;
+}
 const ul = (tag, items) => el(tag, {}, ...items.map(textContent => el('li', { textContent })));
 const logList = t => t.log.length > 0 && [el('h3', { textContent: 'Хід роботи' }), el('ul', { className: 'log' }, ...t.log.slice().reverse().map(l => el('li', {}, el('time', { textContent: new Date(l.at).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) }), el('b', { textContent: WHO[l.who] }), el('span', { textContent: l.text }))))];
 const act = (t, name, data) => api(`tasks/${t.id}/${name}`, data);
@@ -182,7 +202,7 @@ function renderDrawer() {
   section('owner', owner?.title, () => owner && el('p', {}, `Частина проєкту №${owner.num}, хвиля ${t.wave}. Змінює: ${t.files.join(', ')}. `, el('button', { className: 'link', textContent: 'Відкрити проєкт', onclick: () => open(owner.id) })));
   section('ask', t.ask, () => t.ask && askBox(t, true));
   section('decision', [t.status, t.error, t.review, t.feedback.length], () => decision(t));
-  section('report', t.report, () => t.report && [el('h3', { textContent: 'Звіт виконавця' }), el('p', { textContent: t.report })]);
+  section('report', t.report, () => t.report && [el('h3', { textContent: 'Звіт виконавця' }), ...rich(t.report)]);
   section('files', [t.status, t.log.filter(l => /^(Записує|Редагує|Переміщує|Видаляє)/.test(l.text)).length], node => { files(t, node); return [...node.childNodes]; });
   section('brief', [t.brief, t.feedback], () => [el('h3', { textContent: 'Завдання' }), el('p', { textContent: t.brief }), t.feedback.length > 0 && el('h3', { textContent: 'Ваші зауваження' }), t.feedback.length > 0 && ul('ol', t.feedback)]);
   section('plan', t.plan, () => t.plan && [el('h3', { textContent: 'План' }), ul('ol', t.plan.steps), el('h3', { textContent: 'За чим перевіряють' }), ul('ul', t.plan.criteria), t.plan.assumptions.length > 0 && el('h3', { textContent: 'Припущення' }), t.plan.assumptions.length > 0 && ul('ul', t.plan.assumptions)]);
