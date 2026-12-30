@@ -1,0 +1,7 @@
+/* Вікно на сайті стоїть на місці: без смуг прокручування, один запит за раз, у колонках лише цілі картки (решту рахує demo.js). */
+header,.pop,#demo,.chip:has(#attach){display:none!important}
+main{padding-top:22px}
+*{scrollbar-width:none}*::-webkit-scrollbar{display:none}
+#asks>:nth-child(n+2),.card[hidden]{display:none}
+.more{margin:auto 0 0;padding-top:8px;text-align:center;font-size:14px;color:var(--soft)}
+@media(min-width:1000px) and (min-height:600px){main,.col,#board,#asks,#journal ul{overflow:hidden!important}#asks{max-height:none}#journal ul{-webkit-mask-image:linear-gradient(#000 82%,#0000);mask-image:linear-gradient(#000 82%,#0000)}}

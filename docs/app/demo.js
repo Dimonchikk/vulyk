@@ -2,7 +2,7 @@
 {
   const PARTS = [
     [1, 'Структура й стиль', 'Описати сторінки, кольори й назви файлів', 'структура.md'], [1, 'Тексти сторінок', 'Написати тексти для всіх сторінок', 'тексти.md'], [1, 'Каталог послуг', 'Скласти таблицю послуг', 'послуги.csv'],
-    [2, 'Головна сторінка', 'Зверстати головну сторінку', 'index.html'], [2, 'Форма запису', 'Зробити форму запису', 'запис.html'], [2, 'Пошукова видимість', 'Підготувати заголовки й описи', 'seo.md'],
+    [2, 'Головна сторінка', 'Зверстати головну сторінку', 'index.html'], [2, 'Форма запису', 'Зробити форму запису', 'запис.html'], [3, 'Пошукова видимість', 'Підготувати заголовки й описи', 'seo.md'],
     [3, 'Збірка й інструкція', 'Зібрати все разом і написати інструкцію', 'інструкція.md'],
   ].map(([wave, title, task, file]) => ({ wave, title, task: `${task}.`, files: [file], criteria: ['Зміст відповідає опису проєкту', 'Назви й стиль однакові на всіх сторінках'] }));
   const KNOWN = {
@@ -13,13 +13,25 @@
   const about = t => KNOWN[t.title] || { steps: ['Розібрати завдання', 'Підготувати результат', 'Перечитати й виправити'], criteria: ['Результат відповідає завданню', 'Немає вигаданих фактів'], doing: ['Розбирає завдання', 'Готує чернетку'], issue: 'Перший абзац задовгий', file: 'результат.md', text: `Тут буде результат вашого завдання:\n\n${t.brief}\n\nНа сайті ШІ не викликається. У програмі це завдання виконають справжні агенти.\n` };
 
   let state, seq = 0, run = 0, busy = 0, touched = false, stream, timer, idle;
-  const emit = () => { timer ??= setTimeout(() => { timer = undefined; stream?.onmessage?.({ data: JSON.stringify(state) }); }, 40); };
+  const emit = () => { timer ??= setTimeout(() => { timer = undefined; stream?.onmessage?.({ data: JSON.stringify(state) }); fit(); }, 40); };
+  // У колонці лишаються тільки картки, які видно повністю, а про решту каже рядок «Ще 2»
+  function fit() {
+    for (const col of document.querySelectorAll('.col')) {
+      const cards = [...col.querySelectorAll('.card')], bottom = c => c.getBoundingClientRect().bottom;
+      col.querySelector('.more')?.remove(); for (const c of cards) c.hidden = false;
+      const end = bottom(col) - 12;
+      if (!cards.length || !col.offsetHeight || getComputedStyle(col).overflowY !== 'hidden' || bottom(cards.at(-1)) <= end + 1) continue;
+      const rest = cards.filter(c => bottom(c) > end - 32); for (const c of rest) c.hidden = true;
+      const more = document.createElement('p'); more.className = 'more'; more.textContent = `Ще ${rest.length}`; col.append(more);
+    }
+  }
+  addEventListener('DOMContentLoaded', () => new ResizeObserver(fit).observe(document.getElementById('board')));
   const set = (t, patch) => { Object.assign(t, patch); emit(); };
   const log = (t, who, text, at = Date.now()) => { t.log.push({ at, who, text }); emit(); };
   // Очікування, яке можна зупинити кнопкою. Після нового показу старі кроки просто не продовжуються.
   const wait = (t, seconds) => new Promise((ok, no) => { const mine = run, id = setTimeout(() => mine === run && ok(), seconds * 1000); t.halt = () => { clearTimeout(id); no('stop'); }; });
   const partsOf = e => state.tasks.filter(t => t.epic === e.id);
-  const make = (title, more) => ({ id: `d${++seq}`, num: state.next++, title: title.split('\n')[0].slice(0, 80), brief: title, status: 'queued', round: 0, plan: null, report: '', feedback: [], review: null, log: [], cost: 0, error: null, ask: null, access: { folders: [], sites: [], always: [] }, engine: 'claude', demo: true, ...more });
+  const make = (title, more) => ({ id: `d${++seq}`, num: state.next++, title: title.split('\n')[0].slice(0, 80), brief: title, status: 'queued', round: 0, plan: null, report: '', feedback: [], review: null, log: [], cost: 0, error: null, ask: null, createdAt: seq, access: { folders: [], sites: [], always: [] }, engine: 'claude', demo: true, ...more });
   const planOf = t => { const a = about(t); return { title: t.title, steps: a.steps, criteria: a.criteria, assumptions: [] }; };
 
   async function work(t) {
@@ -63,8 +75,8 @@
       const mine = run; busy++; item.on = true;
       job(item).catch(() => {}).finally(() => { if (mine !== run) return; busy--; item.on = false; emit(); pump(); });
     };
-    for (const e of state.epics) if (busy < 4 && !e.on && (e.status === 'queued' || e.status === 'running' && partsOf(e).filter(t => t.wave <= e.wave).every(t => ['checked', 'done'].includes(t.status)))) begin(e, lead);
-    for (const t of state.tasks) if (busy < 4 && !t.on && t.status === 'queued') begin(t, work);
+    for (const e of state.epics) if (busy < 5 && !e.on && (e.status === 'queued' || e.status === 'running' && partsOf(e).filter(t => t.wave <= e.wave).every(t => ['checked', 'done'].includes(t.status)))) begin(e, lead);
+    for (const t of state.tasks) if (busy < (t.mine ? 8 : 3) && !t.on && t.status === 'queued') begin(t, work); // завдання відвідувача починаємо одразу
     // Ніхто нічого не натискав, а робота скінчилася: показуємо спочатку
     clearTimeout(idle); if (!touched) idle = setTimeout(() => { if (!touched && state.tasks.every(t => !t.on || t.ask) && state.epics.every(e => !e.on)) seed(); else pump(); }, 25000);
   }
@@ -108,7 +120,7 @@
     touched = true; clearTimeout(idle);
     if (area === 'tasks' && !id) {
       const item = make(String(b.brief), b.epic ? { parts: [], wave: 0, waves: 0, fixes: 0, comment: '', auto: false } : {});
-      (b.epic ? state.epics : state.tasks).push(item); emit(); pump(); return { id: item.id };
+      item.mine = true; (b.epic ? state.epics : state.tasks).push(item); emit(); pump(); return { id: item.id };
     }
     if (!t || !['tasks', 'epics'].includes(area)) bad('Це працює в самій програмі.');
     if (method === 'DELETE') { state.tasks = state.tasks.filter(x => x !== t && x.epic !== t.id); state.epics = state.epics.filter(x => x !== t); emit(); return { ok: true }; }
