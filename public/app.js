@@ -341,7 +341,7 @@ function renderClaude() {
     el('div', { className: 'cmd' }, code, el('button', { type: 'button', className: 'quiet', textContent: 'Надіслати', onclick: async () => { if (await api('claude', { code: code.value })) toast('Перевіряю код…'); } })));
   $('claude-box').replaceChildren(
     el('ul', { className: 'setup' },
-      row(0, claude.installed, 'Claude Code', claude.installed ? 'Встановлено.' : c.step === 'download' ? `Завантажую: ${c.progress}%` : c.step === 'install' ? 'Встановлюю. Це займе до кількох хвилин.' : 'Програма, через яку працюють агенти. Завантаження до 130 МБ.', c.step === 'download' && bar),
+      row(0, claude.installed, 'Claude Code', claude.installed ? claude.own ? 'Встановлено в папці «Вулика».' : 'Встановлено.' : c.step === 'download' ? `Завантажую: ${c.progress}%` : c.step === 'install' ? 'Встановлюю. Це займе до кількох хвилин.' : 'Програма, через яку працюють агенти. Завантаження до 130 МБ.', c.step === 'download' && bar),
       row(1, claude.loggedIn, 'Вхід в акаунт', claude.loggedIn ? 'Виконано.' : c.step === 'login' ? 'Відкрив сторінку входу у браузері. Увійдіть там, і все продовжиться само.' : 'Відкрию сторінку Claude у браузері, а ви увійдете.', help),
       row(2, browserFound, 'Браузер для агентів', browserFound ? 'Edge або Chrome знайдено.' : 'Потрібен Edge або Chrome, лише для завдань на сайтах.', !browserFound && el('p', {}, el('a', { href: 'https://www.google.com/chrome/', target: '_blank', rel: 'noopener', textContent: 'Завантажити Chrome' })))),
     c.error && el('p', { className: 'no', textContent: c.error }) || '',

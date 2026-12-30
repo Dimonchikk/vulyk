@@ -26,7 +26,7 @@ jobs:
           path: build/Vulyk-setup.exe
       - name: Install, start, update, uninstall
         shell: powershell
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: ./installer/test.ps1
   mac:
     runs-on: macos-latest
@@ -45,7 +45,7 @@ jobs:
           name: Vulyk-mac
           path: build/Vulyk-mac.dmg
       - name: Install, start, crash, quit
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: ./installer/mac/test.sh
       - uses: actions/upload-artifact@v4
         if: always()

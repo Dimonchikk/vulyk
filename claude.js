@@ -7,8 +7,12 @@ import { randomBytes } from 'node:crypto';
 import { TaskError } from './agents.js';
 
 const WIN = process.platform === 'win32';
+// Запасна копія Claude Code: коли звичайне встановлення не вдалося, програма і вхід лежать у папці «Вулика».
+export const own = { dir: '', bin: '' };
+export function setOwn(dataDir) { own.dir = path.join(dataDir, 'claude-code'); own.bin = path.join(own.dir, WIN ? 'claude.exe' : 'claude'); }
 export async function findClaude() {
   if (process.env.VULYK_CLAUDE) return process.env.VULYK_CLAUDE;
+  if (own.bin && await fs.access(own.bin).then(() => true, () => false)) return own.bin;
   const dirs = [...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(WIN && process.env.APPDATA ? [path.join(process.env.APPDATA, 'npm')] : [])];
   for (const d of dirs) for (const n of WIN ? ['claude.exe', 'claude.cmd'] : ['claude']) {
     if (!path.isAbsolute(d)) continue;
@@ -20,6 +24,7 @@ export async function findClaude() {
 export function start(bin, args, options) {
   const env = { ...process.env, MCP_TOOL_TIMEOUT: '7200000' };
   delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN; // щоб працював саме вхід у Claude
+  if (bin === own.bin) Object.assign(env, { CLAUDE_CONFIG_DIR: path.join(own.dir, 'home'), DISABLE_AUTOUPDATER: '1' }); // її оновлює сам «Вулик»
   if (/\.cmd$/i.test(bin)) return spawn([bin, ...args].map(a => `"${a}"`).join(' '), { ...options, env, shell: true, windowsHide: true });
   return spawn(bin, args, { ...options, env, windowsHide: true });
 }
@@ -32,7 +37,7 @@ export async function claudeStatus() {
     p.on('error', () => { clearTimeout(t); ok(false); });
     p.on('close', c => { clearTimeout(t); ok(c === 0); });
   });
-  return { installed: true, loggedIn };
+  return { installed: true, loggedIn, own: bin === own.bin };
 }
 
 const fits = (s, v) => s.type === 'array' ? Array.isArray(v) && v.every(x => fits(s.items, x))

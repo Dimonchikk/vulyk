@@ -12,7 +12,7 @@ import { checkFolder, createToolbox } from './toolbox.js';
 import { browse } from './folders.js';
 import { createUpdater } from './update.js';
 import { createConnector, hasBrowser } from './connect.js';
-import { claudeStatus, handleMcp } from './claude.js';
+import { claudeStatus, handleMcp, setOwn } from './claude.js';
 import { demoPart, overlap, projectText, reviewWave, splitEpic } from './epics.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +37,7 @@ for (const t of db.tasks) { t.ask = null; t.access ??= { folders: [], browser: f
 for (const t of [...db.tasks, ...db.epics]) if (ACTIVE.includes(t.status)) Object.assign(t, { status: 'failed', error: 'Програму було закрито під час роботи. Натисніть «Продовжити».' });
 
 const browser = createBrowser(DATA);
+setOwn(DATA);
 let claude = await claudeStatus(), browserFound = await hasBrowser();
 const connector = createConnector({ changed: () => changed(), done: refreshClaude });
 async function refreshClaude() { claude = await claudeStatus(); browserFound = await hasBrowser(); changed(); pump(); }
@@ -419,6 +420,7 @@ server.listen(PORT, '127.0.0.1', () => {
   // Після оновлення вікно зазвичай уже відкрите й під’єднається саме
   if (process.argv.includes('--updated')) setTimeout(() => { if (!clients.size) openApp(); }, 9000);
   updater.start(); pump();
+  setTimeout(() => { if (!running.size) connector.refresh(); }, 60000).unref();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const c of running.values()) c.abort(); connector.cancel(); await browser.close(); process.exit(0); });

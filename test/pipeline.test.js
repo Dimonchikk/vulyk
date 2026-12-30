@@ -200,10 +200,10 @@ test('оновлення: нова версія видна, пошкоджени
 });
 
 test('підключення Claude: встановлення, вхід, скасування, пошкоджений файл', { skip: process.platform === 'win32' && 'на Windows це перевіряє встановлювач зі справжнім Claude Code' }, async t => {
-  for (const [port, broken, how] of [[4401, false, {}], [4402, true, { broken: true }], [4403, false, { lost: true }], [4404, false, { noZst: true }]]) {
+  for (const [port, broken, how] of [[4401, false, {}], [4402, true, { broken: true }], [4403, false, { lost: true }], [4404, false, { noZst: true }], [4406, false, { own: true }]]) {
     const s = fakeRelease(how).listen(0, '127.0.0.1'); await once(s, 'listening'); t.after(() => s.close());
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-home-')); t.after(() => fs.rm(home, { recursive: true, force: true }));
-    const a = await app(t, () => say(''), port, 'claude', { HOME: home, PATH: '/usr/bin:/bin', VULYK_CLAUDE: '', VULYK_CLAUDE_RELEASES: `http://127.0.0.1:${s.address().port}` });
+    const a = await app(t, () => say(''), port, 'claude', { HOME: home, PATH: '/usr/bin:/bin', VULYK_CLAUDE: '', VULYK_CLAUDE_RELEASES: `http://127.0.0.1:${s.address().port}`, ...(how.own && { FAKE_NO_INSTALL: '1' }) });
     const st = async () => (await fetch(`${a.url}/api/state`)).json();
     const until = async f => { for (let i = 0; i < 200; i++) { const x = await st(); if (f(x)) return x; await sleep(50); } assert.fail(JSON.stringify((await st()).connect)); };
     assert.equal((await st()).settings.claude.installed, false);
@@ -217,7 +217,8 @@ test('підключення Claude: встановлення, вхід, ска�
     await a.post('/api/claude', { connect: true }); await until(x => x.connect.link);
     assert.equal((await a.post('/api/claude', { code: 'лише-половина' })).status, 400);
     await a.post('/api/claude', { code: 'good#code-123' });
-    assert.equal((await until(x => x.connect.step === 'idle')).settings.ready, true);
+    const end = await until(x => x.connect.step === 'idle');
+    assert.equal(end.settings.ready, true); assert.equal(end.settings.claude.own, Boolean(how.own)); // встановлювач відмовив, але працює власна копія
   }
 });
 

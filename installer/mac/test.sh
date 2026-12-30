@@ -43,6 +43,16 @@ for _ in $(seq 240); do sleep 1; c=$(state | jq -c .connect); jq -e '.link or .e
 check 'Claude Code installs itself and opens the sign-in page' 'jq -e ".link|startswith(\"https://claude.ai/\")" <<<"$c" >/dev/null && [ -x "$HOME/.local/bin/claude" ]'
 claude '{"cancel":true}'; for _ in $(seq 20); do sleep 1; [ "$(state | jq -r .connect.step)" = idle ] && break; done
 check 'sign-in can be cancelled' '[ "$(state | jq -c "[.connect.step,.settings.claude.installed,.settings.ready]")" = "[\"idle\",true,false]" ]'
+# Встановлювач Claude Code відмовляє (замість папки .local лежить файл): «Вулик» працює з власною копією
+mv "$HOME/.local" "$HOME/.local-was"; touch "$HOME/.local"; claude '{}'
+check 'usual Claude Code is gone' '[ "$(state | jq .settings.claude.installed)" = false ]'
+claude '{"connect":true}'
+for _ in $(seq 300); do sleep 1; c=$(state | jq -c .connect); jq -e '.link or .error' <<<"$c" >/dev/null && break; done; echo "$c" | cut -c1-120
+tail -12 "$HOME/Library/Application Support/Vulyk/connect.log"
+check 'refused install: own copy opens the sign-in page' 'jq -e ".link|startswith(\"https://claude.ai/\")" <<<"$c" >/dev/null'
+claude '{"cancel":true}'; for _ in $(seq 20); do sleep 1; [ "$(state | jq -r .connect.step)" = idle ] && break; done
+check 'own copy is used' '[ "$(state | jq -c "[.settings.claude.installed,.settings.claude.own]")" = "[true,true]" ]'
+rm "$HOME/.local"; mv "$HOME/.local-was" "$HOME/.local"
 start; sleep 2
 check 'second start keeps one program' '[ "$(pid | wc -l | tr -d " ")" = 1 ] && [ "$(servers)" = 1 ]'
 

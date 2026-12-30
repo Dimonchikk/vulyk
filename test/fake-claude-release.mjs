@@ -4,8 +4,10 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 const PROGRAM = `#!${process.execPath}
 const fs = require('fs'), path = require('path'), os = require('os'), a = process.argv.slice(2), home = os.homedir();
-const bin = path.join(home, '.local', 'bin'), key = path.join(home, 'in');
-if (a[0] === 'install') { fs.mkdirSync(bin, { recursive: true }); fs.copyFileSync(__filename, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
+const bin = path.join(home, '.local', 'bin'), key = path.join(process.env.CLAUDE_CONFIG_DIR || home, 'in');
+if (a[0] === '--version') process.exit(0);
+else if (a[0] === 'install' && process.env.FAKE_NO_INSTALL) { console.log("Checking installation…\\n✘ Couldn't install Claude Code\\n\\nEPERM: operation not permitted\\n\\nTry running with --force to override checks"); process.exit(1); }
+else if (a[0] === 'install') { fs.mkdirSync(bin, { recursive: true }); fs.copyFileSync(__filename, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
 else if (a[1] === 'status') process.exit(fs.existsSync(key) ? 0 : 1);
 else if (a[1] === 'login') { console.log('visit:\\nhttps://claude.ai/oauth/authorize?x=1\\n'); process.stdin.on('data', d => { if (String(d).trim() === 'good#code-123') { fs.writeFileSync(key, ''); process.exit(0); } process.exit(1); }); }
 `;
