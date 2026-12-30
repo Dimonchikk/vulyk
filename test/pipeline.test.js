@@ -52,7 +52,7 @@ async function app(t, script, port, engine = 'api', env = {}) {
   if (process.platform === 'win32') { // Windows не запускає .mjs напряму
     const cmd = path.join(data, 'claude.cmd'); await fs.writeFile(cmd, `@"${process.execPath}" "${fake}" %*\r\n`); fake = cmd;
   }
-  const proc = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: port, VULYK_DATA: data, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: api.url, VULYK_DEMO_SPEED: '0.01', VULYK_CLAUDE: fake, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const proc = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: port, VULYK_DATA: data, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: api.url, VULYK_DEMO_SPEED: '0.01', VULYK_CLAUDE: fake, VULYK_RELEASES: 'http://127.0.0.1:1/', ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(async () => { proc.kill(); api.close(); await fs.rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await new Promise((ok, no) => { proc.stdout.once('data', ok); proc.once('exit', c => no(new Error(`сервер не запустився, код ${c}`))); });
   const url = `http://127.0.0.1:${port}`;
@@ -181,7 +181,7 @@ test('оновлення: нова версія видна, пошкоджени
   assert.ok(newer('0.1.10', '0.1.9')); assert.ok(newer('1.0.0', '0.9.9')); assert.ok(!newer('0.1.4', '0.1.4')); assert.ok(!newer('0.1.3', '0.1.4'));
   const bytes = Buffer.alloc(300000, 7), sum = createHash('sha256').update(bytes).digest('hex');
   let tag = 'v99.0.0';
-  const s = http.createServer((q, r) => q.url === '/file' ? r.end(bytes) : r.end(JSON.stringify({ tag_name: tag, assets: [] }))).listen(0, '127.0.0.1');
+  const s = http.createServer((q, r) => q.url === '/file' ? r.end(bytes) : q.url === '/gone' ? r.writeHead(404).end() : q.url === '/limit' ? r.writeHead(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 290) }).end() : r.end(JSON.stringify({ tag_name: tag, assets: [] }))).listen(0, '127.0.0.1');
   await once(s, 'listening'); t.after(() => s.close());
   const at = `http://127.0.0.1:${s.address().port}`, asset = { browser_download_url: `${at}/file`, size: bytes.length, digest: `sha256:${sum}` };
   const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-')), 'f'); let last;
@@ -189,11 +189,14 @@ test('оновлення: нова версія видна, пошкоджени
   assert.equal(last, 100); assert.deepEqual(await fs.readFile(file), bytes);
   await assert.rejects(download({ ...asset, digest: `sha256:${'0'.repeat(64)}` }, file), /пошкоджено/);
   await assert.rejects(download({ ...asset, digest: null }, file), /контрольної суми/);
-  const a = await app(t, () => say(''), 4400, 'api', { VULYK_RELEASES: at });
+  const a = await app(t, () => say(''), 4400, 'api', { VULYK_RELEASES: `${at}/gone,${at}` });
   const ask = async b => (await a.post('/api/update', b)).json();
   assert.equal((await ask({ check: true })).version, '99.0.0');
   assert.match((await ask({})).page, /releases/); // не встановлена копія лише веде на сторінку завантаження
   tag = 'v0.0.1'; assert.equal((await ask({ check: true })).version, null);
+  const b = await app(t, () => say(''), 4405, 'api', { VULYK_RELEASES: `${at}/gone,${at}/limit` });
+  const no = await b.post('/api/update', { check: true });
+  assert.equal(no.status, 502); assert.match((await no.json()).error, /обмежив перевірки. Спробуйте за 5 хв/);
 });
 
 test('підключення Claude: встановлення, вхід, скасування, пошкоджений файл', { skip: process.platform === 'win32' && 'на Windows це перевіряє встановлювач зі справжнім Claude Code' }, async t => {

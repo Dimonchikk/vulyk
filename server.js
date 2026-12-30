@@ -314,7 +314,7 @@ async function route(req, res) {
   if (area === 'update' && req.method === 'POST') {
     const b = await body(req);
     if (b.check !== true) return json(res, updater.install());
-    try { return json(res, await updater.check()); } catch { throw new HttpError(502, 'Не вдалося перевірити оновлення. Перевірте інтернет.'); }
+    try { return json(res, await updater.check()); } catch (e) { throw new HttpError(502, e.limited ? e.message : 'Не вдалося перевірити оновлення. Перевірте інтернет.'); }
   }
   if (area === 'folders' && req.method === 'POST') {
     const b = await body(req);

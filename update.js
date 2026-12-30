@@ -7,8 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const API = process.env.VULYK_RELEASES || 'https://api.github.com/repos/Dimonchikk/vulyk/releases/latest'; // змінна потрібна лише для перевірок
 const PAGE = 'https://github.com/Dimonchikk/vulyk/releases/latest';
+// Спершу файл latest.json із випуску: у нього немає обмежень. API дозволяє лише 60 запитів на годину з однієї мережі, тому воно запасне.
+const SOURCES = process.env.VULYK_RELEASES?.split(',') || [`${PAGE}/download/latest.json`, 'https://api.github.com/repos/Dimonchikk/vulyk/releases/latest']; // змінна потрібна лише для перевірок
 const FILE = { win32: 'Vulyk-setup.exe', darwin: 'Vulyk-mac.dmg' }[process.platform];
 const PREFIX = 'vulyk-update-';
 
@@ -58,15 +59,26 @@ open "$APP" || { sleep 2; open "$APP"; }
 rm -rf "$DIR"
 `;
 
+async function latest() {
+  let error;
+  for (const url of SOURCES) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { accept: 'application/vnd.github+json, application/json', 'user-agent': 'vulyk' } });
+      if (r.ok) return await r.json();
+      const reset = r.headers.get('x-ratelimit-remaining') === '0' && Number(r.headers.get('x-ratelimit-reset')) * 1000 - Date.now();
+      error = reset ? Object.assign(new Error(`GitHub тимчасово обмежив перевірки. Спробуйте за ${Math.min(60, Math.max(1, Math.ceil(reset / 60000)))} хв.`), { limited: true }) : new Error(`GitHub відповів ${r.status}.`);
+    } catch (e) { error = e; }
+  }
+  throw error;
+}
+
 export function createUpdater({ version, busy, changed }) {
   const info = { version: null, status: 'idle', progress: 0, error: null };
   let asset = null;
   const set = patch => { Object.assign(info, patch); changed(); };
   async function check() {
     if (['loading', 'waiting', 'installing'].includes(info.status)) return info;
-    const r = await fetch(API, { signal: AbortSignal.timeout(15000), headers: { accept: 'application/vnd.github+json', 'user-agent': 'vulyk' } });
-    if (!r.ok) throw new Error(`GitHub відповів ${r.status}.`);
-    const last = await r.json(), tag = /^v?(\d+\.\d+\.\d+)$/.exec(last.tag_name)?.[1];
+    const last = await latest(), tag = /^v?(\d+\.\d+\.\d+)$/.exec(last.tag_name)?.[1];
     if (!tag || !newer(tag, version)) { set({ version: null, status: 'idle', error: null }); return info; }
     asset = last.assets?.find(a => a.name === FILE) || null;
     set({ version: tag, status: 'available', error: null });
@@ -106,6 +118,6 @@ export function createUpdater({ version, busy, changed }) {
       set({ status: 'loading', progress: 0, error: null }); run(place);
       return {};
     },
-    start() { clean(); const go = () => check().catch(() => {}); go(); setInterval(go, 6 * 36e5).unref(); },
+    start() { clean(); const go = () => check().catch(() => {}); go(); setInterval(go, 36e5).unref(); },
   };
 }

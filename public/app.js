@@ -375,13 +375,22 @@ let updateError = null;
 function renderUpdate() {
   const u = state.update, b = $('update');
   b.hidden = !u.version; b.disabled = u.status !== 'available';
-  b.textContent = u.status === 'loading' ? `Завантажую ${u.progress}%` : u.status === 'waiting' ? 'Чекаю на агентів' : u.status === 'installing' ? 'Оновлюю…' : `Оновити до ${u.version}`;
+  const label = u.status === 'loading' ? `Завантажую ${u.progress}%` : u.status === 'waiting' ? 'Чекаю на агентів' : u.status === 'installing' ? 'Оновлюю…' : `Оновити до ${u.version}`; b.textContent = label;
+  // Та сама кнопка є і в налаштуваннях: вікно налаштувань закриває верхню
+  const c = $('update-check'); c.textContent = u.version ? label : 'Перевірити оновлення'; c.className = u.version ? 'primary' : 'link'; c.disabled = Boolean(u.version) && b.disabled; c.title = u.version ? b.title : '';
   b.title = u.status === 'waiting' ? 'Оновлення завантажено. Встановлю, щойно агенти закінчать.' : 'Програма закриється на кілька секунд і відкриється знову. Завдання й налаштування збережуться.';
-  $('version').firstElementChild.textContent = `Версія ${state.version}.`;
+  $('version').firstElementChild.textContent = `Версія ${state.version}.${u.version ? ' Є новіша.' : ''}`;
   if (u.error && u.error !== updateError) toast(u.error); updateError = u.error;
 }
-$('update').onclick = async () => { const r = await api('update', {}); if (r?.page) window.open(r.page, '_blank', 'noopener'); };
-$('update-check').onclick = async e => { e.target.disabled = true; const r = await api('update', { check: true }); e.target.disabled = false; if (r) toast(r.version ? `Є версія ${r.version}. Натисніть «Оновити» вгорі.` : 'У вас найновіша версія'); };
+async function startUpdate() { const r = await api('update', {}); if (r?.page) window.open(r.page, '_blank', 'noopener'); }
+$('update').onclick = startUpdate;
+$('update-check').onclick = async e => {
+  if (state.update.version) return startUpdate();
+  e.target.disabled = true; e.target.textContent = 'Перевіряю…';
+  const r = await api('update', { check: true });
+  if (r) state.update = r; renderUpdate();
+  if (r && !r.version) toast('У вас найновіша версія');
+};
 
 // Людина увійшла в Claude в іншому вікні й повернулася: перевіряємо самі.
 let checkedAt = 0, seen = null, wasReady = null;
