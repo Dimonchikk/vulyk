@@ -95,6 +95,7 @@ export async function runClaude({ task, settings, signal, system, prompt, role, 
       const line = l => {
         let e; try { e = JSON.parse(l); } catch { return; }
         if (e.type === 'result') final = e;
+        if (e.type === 'assistant' && !schema) for (const b of e.message?.content || []) if (b.type === 'text') box.note(b.text);
         if (e.type === 'assistant') for (const b of e.message?.content || []) if (b.type === 'tool_use' && b.name === 'WebSearch') log(`Шукає в інтернеті: ${b.input?.query || ''}`);
       };
       p.stdout.setEncoding('utf8').on('data', c => { buf += c; const parts = buf.split('\n'); buf = parts.pop(); parts.forEach(line); });

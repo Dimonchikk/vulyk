@@ -1,5 +1,6 @@
 import { createOffice } from '/office.js';
 import { createMap } from '/map.js';
+import { ACTIVE, screen, seen as watch } from '/screen.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k != null && k !== false)); return n; };
@@ -11,7 +12,7 @@ const COLUMNS = [
 ];
 const STATUS = { queued: 'У черзі', planning: 'Складає план', working: 'Виконує', reviewing: 'Перевіряє', approval: 'Чекає на ваше рішення', failed: 'Зупинено', done: 'Прийнято', later: 'Чекає на свою хвилю', checked: 'Перевірено, чекає на решту хвилі', running: 'Агенти працюють', check: 'План чекає на вас', accept: 'Чекає на ваше рішення' };
 const WHO = { plan: 'Планувальник', work: 'Виконавець', review: 'Контролер', you: 'Ви', system: 'Програма', lead: 'Координатор', arch: 'Архітектор' };
-let state = { tasks: [], epics: [], settings: {}, models: [] }, openId = null, sections = {}, attached = [], returnFocus = null;
+let state = { tasks: [], epics: [], screens: {}, settings: {}, models: [] }, openId = null, sections = {}, attached = [], returnFocus = null;
 
 let toastTimer;
 function toast(text) { (document.querySelector('dialog[open]') || document.body).append($('toast')); $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4500); }
@@ -24,8 +25,26 @@ async function api(path, data, method = 'POST') {
   } catch (e) { toast(e instanceof TypeError ? 'Програма не відповідає. Перевірте, чи її запущено.' : e.message); return null; }
 }
 
-const office = createOffice({ canvas: $('canvas'), labels: $('labels'), folders: $('folders-map'), onOpen: open });
+const office = createOffice({ canvas: $('canvas'), labels: $('labels'), folders: $('folders-map'), onOpen: open, onScreen: showScreen });
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+// Великий екран агента: відкривається з офісу й іде за завданням від планувальника до контролера
+let watched = null, watchKey = '';
+const WORKER = { planning: 'plan', working: 'work', reviewing: 'review' };
+function showScreen(id) { watched = id; watchKey = ''; store('tv-seen', '1'); $('tv-hint').hidden = true; renderScreen(); if (!$('tv').open) $('tv').showModal(); }
+function renderScreen() {
+  const t = watched && state.tasks.find(t => t.id === watched);
+  if (!t) { if ($('tv').open) $('tv').close(); return; }
+  const now = state.screens?.[t.id], s = t.ask && now && now.kind !== 'think' ? { ...now, wait: true } : watch(t, now), on = ACTIVE.includes(t.status), who = WORKER[t.status] || 'system', last = t.log.at(-1);
+  const key = JSON.stringify([s, t.status, t.title, last?.text]);
+  if (key === watchKey) return;
+  watchKey = key;
+  $('tv').replaceChildren(
+    el('div', { className: 'top' }, badge(on ? who : 'review'), el('div', {}, el('h2', { id: 'tv-title', textContent: on ? WHO[who] : STATUS[t.status] }), el('p', { textContent: `№${t.num}: ${t.title}` })), el('button', { className: 'round', title: 'Закрити (Esc)', ariaLabel: 'Закрити', innerHTML: svg('close', 18), onclick: () => $('tv').close() })),
+    screen(t, s, 'tv'), t.ask ? askBox(t, true) : el('div', { className: 'bar' }, el('p', { className: 'grow', textContent: on && last ? last.text : '' }), el('button', { className: 'quiet', textContent: 'Відкрити завдання', onclick: () => { $('tv').close(); open(t.id); } })));
+}
+$('tv').addEventListener('close', () => { watched = null; });
+$('tv').addEventListener('click', e => { if (e.target === $('tv')) $('tv').close(); });
+const screenBlock = t => { const s = watch(t, state.screens?.[t.id]); section('screen', [ACTIVE.includes(t.status) && !t.ask && s], () => ACTIVE.includes(t.status) && !t.ask && block('screen', 'Екран агента', null, screen(t, s, 'card'))); };
 const map = createMap({ view: document.querySelector('.mapview'), onOpen: open });
 let shown = 'board';
 function view(name) {
@@ -36,6 +55,7 @@ function view(name) {
 }
 for (const v of ['board', 'map', 'office']) $(`to-${v}`).onclick = () => view(v);
 const ICONS = {
+  screen: '<path d="M3.500 4.500h13v8.500h-13zM8 16h4M10 13v3"/>',
   file: '<path d="M5.5 3.5h6l3 3v10h-9zM11.5 3.500v3h3"/>', text: '<path d="M4 5.5h12M4 9h12M4 12.500h7"/>', target: '<circle cx="10" cy="10" r="6.5"/><path d="M7.200 10.200l2 2 3.600-4"/>', info: '<circle cx="10" cy="10" r="6.5"/><path d="M10 9.200v4M10 6.600h.01"/>',
   close: '<path d="M5.500 5.500l9 9M14.500 5.500l-9 9"/>', chat: '<path d="M4 4.500h12v8.500H9.500L6 16v-3H4z"/>', next: '<path d="M8 5.500l4.500 4.500L8 14.500"/>',
   clock: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.2V10l2.6 1.8"/>',
@@ -90,6 +110,7 @@ function askBox(t, inDrawer) {
       q.always && el('button', { className: 'quiet', textContent: q.kind === 'delete' ? 'Дозволити всі видалення в цьому завданні' : 'Дозволити всі натискання в цьому завданні', onclick: () => say(true, true) }),
       el('button', { className: 'quiet', textContent: help ? 'Не можу' : 'Відмовити', onclick: () => say(false) })));
 }
+function renderTvHint() { let old; try { old = localStorage.getItem('tv-seen'); } catch {} $('tv-hint').hidden = Boolean(old) || !state.tasks.some(t => ACTIVE.includes(t.status)); }
 function renderAsks() {
   const list = state.tasks.filter(t => t.ask), key = list.map(t => t.ask.id).join();
   const ready = state.epics.filter(e => ['check', 'accept'].includes(e.status)), full = `${key}|${ready.map(e => e.id + e.status + e.wave)}`;
@@ -238,6 +259,7 @@ function renderEpic(e) {
   section('head', [e.title, e.status, e.wave, cost], () => [
     cardHead(e, `Проєкт №${e.num}`, e.wave > 0 && `Хвиля ${e.wave} з ${e.waves}`, e.demo ? 'Демо без ШІ' : e.engine === 'api' && `≈ $${cost.toFixed(2)}`)]);
   section('path', [e.status, e.log.at(-1)], () => path(e, () => api(`epics/${e.id}/stop`)));
+  screenBlock(e);
   section('decision', [e.status, e.error, e.review, e.wave, parts.filter(t => t.status === 'failed').length], () => epicDecision(e, parts));
   section('auto', [e.auto, e.status], () => e.status !== 'done' && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: e.auto, onchange: x => api(`epics/${e.id}/auto`, { on: x.target.checked }) }), 'Приймати проміжні хвилі без мене, якщо зауважень немає'));
   section('parts', [e.parts, parts.map(t => [t.status, Boolean(t.ask)])], () => Array.from({ length: e.waves }, (_, w) => block('lead', `Хвиля ${w + 1}`, null, el('ul', { className: 'parts' }, ...e.parts.map((p, i) => [p, i]).filter(([p]) => p.wave === w + 1).map(([p, i]) => {
@@ -258,6 +280,7 @@ function renderDrawer() {
   section('head', [t.title, t.status, Boolean(t.ask), t.round, t.cost, model], () => [
     cardHead(t, `№${t.num}`, t.round > 1 && `Коло ${t.round}`, model, t.demo ? 'Демо без ШІ' : t.engine === 'api' && `≈ $${t.cost.toFixed(2)}`)]);
   section('path', [t.status, t.log.at(-1), Boolean(t.ask)], () => path(t, () => act(t, 'stop')));
+  screenBlock(t);
   section('owner', owner?.title, () => owner && el('p', {}, `Частина проєкту №${owner.num}, хвиля ${t.wave}. Змінює: ${t.files.join(', ')}. `, el('button', { className: 'link', textContent: 'Відкрити проєкт', onclick: () => open(owner.id) })));
   section('ask', t.ask, () => t.ask && askBox(t, true));
   section('decision', [t.status, t.error, t.review, t.feedback.length], () => decision(t));
@@ -272,7 +295,7 @@ function renderDrawer() {
 }
 function open(id) { returnFocus = id; openId = id; sections = {}; $('drawer').replaceChildren(); $('drawer').hidden = false; renderDrawer(); $('drawer').scrollTop = 0; $('drawer').focus(); }
 function close() { openId = null; $('drawer').hidden = true; if (returnFocus) $(shown).querySelector(`[data-id="${returnFocus}"]`)?.focus(); returnFocus = null; }
-addEventListener('keydown', e => { if (e.key === 'Escape' && $('browse').open) return; if (e.key === 'Escape' && !$('folders').hidden) { toggleFolders(false); $('folders-open').focus(); } else if (e.key === 'Escape' && openId && !$('settings').open) close(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && ($('browse').open || $('tv').open)) return; if (e.key === 'Escape' && !$('folders').hidden) { toggleFolders(false); $('folders-open').focus(); } else if (e.key === 'Escape' && openId && !$('settings').open) close(); });
 
 const picked = new Set(), use = { browser: false, commands: false, epic: false };
 const base = p => p.split(/[\\/]/).filter(Boolean).at(-1);
@@ -442,7 +465,7 @@ function connect() {
     $('link').classList.toggle('busy', Boolean(busy)); $('link').lastElementChild.textContent = state.settings.ready ? 'Claude підключено' : busy || 'Підключити Claude';
     if ($('settings').open) renderClaude();
     $('link').setAttribute('aria-label', $('link').lastElementChild.textContent);
-    renderAsks(); renderBoard(); renderAccess(); office.update(state.tasks, state.settings.parallel); if (shown === 'map') renderMap();
+    renderAsks(); renderBoard(); renderAccess(); office.update(state.tasks, state.settings.parallel, state.screens); renderTvHint(); if ($('tv').open) renderScreen(); if (shown === 'map') renderMap();
     if (openId) renderDrawer();
   };
   events.onerror = () => {

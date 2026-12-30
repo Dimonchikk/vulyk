@@ -44,7 +44,14 @@ export async function checkFolder(raw, dataDir) {
   return full;
 }
 
-export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser, ask, log, signal, owned = null }) {
+export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser, ask, log, signal, owned = null, show = () => {} }) {
+  let busy = 0;
+  const head = (text, n = 14) => String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n|\r/).slice(0, n).map(l => l.slice(0, 140));
+  // Знімок сторінки для екрана агента. Якщо не вийшов, робота триває без нього.
+  async function picture(page, note = '') {
+    const image = await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css', timeout: 2500 }).catch(() => null);
+    show({ kind: 'web', title: new URL(page.url()).hostname, lines: [note || await page.title().catch(() => '')], ...(image && { image: { type: 'image/jpeg', data: image } }) });
+  }
   const sites = access.sites;
   const defs = {
     read: READ,
@@ -94,7 +101,7 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     await page.waitForLoadState('domcontentloaded').catch(() => {});
     await page.waitForTimeout(600);
     const now = browser.current(taskId) || page;
-    if (/^https?:/.test(now.url())) await site(now.url());
+    if (/^https?:/.test(now.url())) { await site(now.url()); await picture(now); }
     return snapshot(now);
   }
   async function element(input) {
@@ -108,6 +115,13 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     return { page, node, info };
   }
   function command(cmd, cwd) {
+    let next = 0;
+    const screen = (out, last) => {
+      if (!last && Date.now() < next) return;
+      next = Date.now() + 300;
+      show({ kind: 'command', title: path.basename(cwd), lines: [`> ${cmd.split('\n')[0].slice(0, 140)}`, ...head(out.trimEnd(), Infinity).slice(-12)] });
+    };
+    screen('', true);
     return new Promise((ok, no) => {
       const env = { ...process.env }; delete env.ANTHROPIC_API_KEY;
       const win = process.platform === 'win32';
@@ -117,18 +131,18 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
       const p = win ? spawn('cmd.exe', ['/v:on', '/d', '/s', '/c', '"chcp 65001>nul & cmd /v:off /d /s /c "!VULYK_CMD!""'], { ...options, env: { ...env, VULYK_CMD: cmd }, windowsVerbatimArguments: true })
         : spawn(cmd, { ...options, shell: true });
       let out = '', late = false;
-      const add = c => { if (out.length < 60000) out += c; };
+      const add = c => { if (out.length < 60000) out += c; screen(out); };
       p.stdout.setEncoding('utf8').on('data', add); p.stderr.setEncoding('utf8').on('data', add);
       const kill = () => { try { win ? spawn('taskkill', ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGKILL'); } catch {} };
       const timer = setTimeout(() => { late = true; kill(); }, 120000);
       signal.addEventListener('abort', kill, { once: true });
       const end = () => { clearTimeout(timer); signal.removeEventListener('abort', kill); };
       p.on('error', e => { end(); no(e); });
-      p.on('close', code => { end(); ok(`${late ? 'Зупинено через 2 хвилини.' : `Код завершення: ${code}`}\n${out.slice(0, 60000) || '[без виводу]'}`); });
+      p.on('close', code => { end(); screen(out, true); ok(`${late ? 'Зупинено через 2 хвилини.' : `Код завершення: ${code}`}\n${out.slice(0, 60000) || '[без виводу]'}`); });
     });
   }
   const run = {
-    async list_files() { const f = await listFiles(dir); return f.length ? f.map(x => `${x.path} (${x.size} Б)`).join('\n') : 'Папка порожня.'; },
+    async list_files() { const f = await listFiles(dir); show({ kind: 'folder', title: 'Папка завдання', lines: f.slice(0, 14).map(x => `${x.path} | ${sizeText(x.size)}`), more: Math.max(0, f.length - 14) }); return f.length ? f.map(x => `${x.path} (${x.size} Б)`).join('\n') : 'Папка порожня.'; },
     async list_folder({ path: p }) {
       const { full } = await locate(p); log(`Переглядає ${path.basename(full)}`);
       const items = await fs.readdir(full, { withFileTypes: true });
@@ -137,27 +151,35 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
         const st = i.isFile() && await fs.stat(path.join(full, i.name)).catch(() => null);
         return st ? `${i.name} | ${sizeText(st.size)} | ${dateText(st.mtime)}` : i.name;
       }));
+      show({ kind: 'folder', title: path.basename(full), lines: rows.slice(0, 14), more: Math.max(0, items.length - 14) });
       return rows.join('\n') + (items.length > 1000 ? `\n[ще ${items.length - 1000}]` : '') || 'Папка порожня.';
     },
     async folder_summary({ path: p }) {
       const { root, full } = await locate(p); log(`Рахує файли в ${path.basename(full)}`);
       const data = await fs.realpath(dataDir), own = root === dir;
-      return summarize(full, { signal, skip: f => !own && (SECRET.test(path.relative(root, f)) || f === data || f.startsWith(data + path.sep)) });
+      show({ kind: 'count', title: path.basename(full), lines: [] });
+      const text = await summarize(full, { signal, skip: f => !own && (SECRET.test(path.relative(root, f)) || f === data || f.startsWith(data + path.sep)) });
+      show({ kind: 'count', title: path.basename(full), lines: head(text.replace(/\n\n/g, '\n')) });
+      return text;
     },
-    async read_file({ path: p, offset }) { const { root, full } = await locate(p); log(`Читає ${path.basename(full)}`); return readForAgent(root, full, Number.isInteger(offset) && offset > 0 ? offset : 0); },
-    async write_file({ path: p, content }) { const l = await target(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); return 'Збережено.'; },
-    async replace_in_file({ path: p, old_text, new_text }) { const l = await target(p); if (!l.own) await backup(l.full); await replaceInFile(l.root, l.full, old_text, new_text); log(`Редагує ${path.basename(l.full)}`); return 'Замінено.'; },
+    async read_file({ path: p, offset }) { const { root, full } = await locate(p); log(`Читає ${path.basename(full)}`);
+      const out = await readForAgent(root, full, Number.isInteger(offset) && offset > 0 ? offset : 0), media = Array.isArray(out) && out[0];
+      show({ kind: 'read', title: path.basename(full), lines: media ? [media.type === 'image' ? 'Дивиться на зображення' : 'Читає документ PDF'] : head(out), ...(media?.type === 'image' && { image: { type: media.source.media_type, data: Buffer.from(media.source.data, 'base64') } }) });
+      return out;
+    },
+    async write_file({ path: p, content }) { const l = await target(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); show({ kind: 'write', title: path.basename(l.full), lines: head(content) }); return 'Збережено.'; },
+    async replace_in_file({ path: p, old_text, new_text }) { const l = await target(p); if (!l.own) await backup(l.full); await replaceInFile(l.root, l.full, old_text, new_text); log(`Редагує ${path.basename(l.full)}`); show({ kind: 'edit', title: path.basename(l.full), lines: [...head(old_text, 6).map(x => `- ${x}`), ...head(new_text, 7).map(x => `+ ${x}`)] }); return 'Замінено.'; },
     async move_file({ from, to }) {
       const a = await target(from), b = await target(to);
       if (!(await fs.stat(a.full)).isFile()) throw new Error('Переміщувати можна лише окремі файли.');
       if (await fs.stat(b.full).catch(() => null)) throw new Error('Файл із такою назвою вже є.');
       await fs.mkdir(path.dirname(b.full), { recursive: true });
       await fs.copyFile(a.full, b.full, fs.constants.COPYFILE_EXCL); await fs.unlink(a.full);
-      log(`Переміщує ${path.basename(a.full)}`); return 'Переміщено.';
+      log(`Переміщує ${path.basename(a.full)}`); show({ kind: 'move', title: path.basename(a.full), lines: [a.full, b.full] }); return 'Переміщено.';
     },
-    async delete_file({ path: p }) { const l = await target(p); await allow('delete', 'Видалити файл?', l.full, true); await backup(l.full); await fs.unlink(l.full); log(`Видаляє ${path.basename(l.full)}`); return 'Видалено, копію збережено.'; },
+    async delete_file({ path: p }) { const l = await target(p); await allow('delete', 'Видалити файл?', l.full, true); await backup(l.full); await fs.unlink(l.full); log(`Видаляє ${path.basename(l.full)}`); show({ kind: 'delete', title: path.basename(l.full), lines: [l.full, 'Копію збережено'] }); return 'Видалено, копію збережено.'; },
     async run_command({ command: c, cwd, reason }) { const { full } = await locate(cwd); await allow('command', reason || 'Запустити команду?', `${c}\n\nПапка: ${full}`, false); log(`Запускає: ${c}`); return command(c, full); },
-    async browser_open({ url }) { const u = await site(url); log(`Відкриває ${u.hostname}`); const page = await browser.page(taskId); await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 30000 }); return view(page); },
+    async browser_open({ url }) { const u = await site(url); log(`Відкриває ${u.hostname}`); show({ kind: 'web', title: u.hostname, lines: ['Відкриває сторінку'] }); const page = await browser.page(taskId); await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 30000 }); return view(page); },
     async browser_read() { const page = browser.current(taskId); if (!page) throw new Error('Сторінку ще не відкрито.'); return view(page); },
     async browser_click(input) {
       const { page, node, info } = await element(input);
@@ -166,23 +188,26 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
       log(`Натискає «${info.label}»`); await node.click(); return view(page);
     },
     async browser_type(input) {
-      const { node, info } = await element(input);
+      const { page, node, info } = await element(input);
       if (info.type === 'password' || /cc-|one-time-code|password/.test(info.auto)) throw new Error('Паролі, коди й дані карток вводить лише замовник. Скористайся ask_user.');
-      await node.fill(input.text); log(`Заповнює «${info.label}»`); return 'Вписано.';
+      await node.fill(input.text); log(`Заповнює «${info.label}»`); await picture(page, `Заповнює «${info.label}»`); return 'Вписано.';
     },
     async browser_select(input) { const { node, info } = await element(input); await node.selectOption({ label: input.option }); log(`Вибирає «${input.option}» у «${info.label}»`); return 'Вибрано.'; },
-    async browser_screenshot() { const page = browser.current(taskId); if (!page) throw new Error('Сторінку ще не відкрито.'); await site(page.url()); return [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await page.screenshot({ type: 'jpeg', quality: 70, scale: 'css' })).toString('base64') } }]; },
+    async browser_screenshot() { const page = browser.current(taskId); if (!page) throw new Error('Сторінку ще не відкрито.'); await site(page.url()); await picture(page); return [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await page.screenshot({ type: 'jpeg', quality: 70, scale: 'css' })).toString('base64') } }]; },
     async ask_user({ message }) { await allow('help', message, 'Зробіть це у вікні браузера й натисніть «Готово».', false); return 'Замовник підтвердив, що зробив це.'; },
   };
   return {
-    defs,
+    defs, show,
+    // Проміжні думки агента показуємо, лише поки він не зайнятий інструментом
+    note(text) { if (!busy && String(text).trim()) show({ kind: 'think', title: '', lines: head(String(text).trim(), 10) }); },
     async call(role, name, input) {
       const def = defs[role].find(d => d.name === name);
       if (!def) throw new Error(`Інструмент ${name} недоступний.`);
       if (!input || typeof input !== 'object') throw new Error('Хибні параметри.');
       for (const k of def.input_schema.required) if (typeof input[k] !== (def.input_schema.properties[k].type === 'integer' ? 'number' : 'string')) throw new Error(`Хибний параметр ${k}.`);
       signal.throwIfAborted();
-      return run[name](input);
+      busy++;
+      try { return await run[name](input); } finally { busy--; show({ done: true }); }
     },
   };
 }

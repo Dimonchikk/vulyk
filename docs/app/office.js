@@ -1,3 +1,5 @@
+import { seen, shotOf, verb } from './screen.js';
+
 // Піксельний офіс: план із шести кімнат уздовж коридору. Агенти сидять за столами й носять теки-завдання.
 const W = 480, H = 302, RW = 152, RH = 128, WALL = 24, HALL = 151, SPEED = 58;
 const room = (id, name, col, row, floor, role) => {
@@ -24,7 +26,7 @@ const LEGS = {
 };
 const LOOKS = [['#4a2f22', '#f0c3a0'], ['#1f1d24', '#a56b46'], ['#c9803a', '#f5d0b0'], ['#6e6a72', '#dba47c'], ['#8a2f2a', '#f3c9a8'], ['#2c2a45', '#7d4c33'], ['#e0b65c', '#efc09a'], ['#35261d', '#c58a5f'], ['#5b3a5e', '#f1c7aa'], ['#23323a', '#b87c55'], ['#a9562b', '#eec3a2'], ['#141319', '#925a3b']];
 
-export function createOffice({ canvas, labels, folders, onOpen }) {
+export function createOffice({ canvas, labels, folders, onOpen, onScreen }) {
   const g = canvas.getContext('2d');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const sprites = new Map(), scenes = {}, recs = new Map(), names = {}, says = new Map();
@@ -92,22 +94,28 @@ export function createOffice({ canvas, labels, folders, onOpen }) {
     for (const a of agents) { const s = seat(BY[a.role], a.i); Object.assign(a, { x: s.x, y: s.y, room: a.role, path: [], job: null, home: true, dir: 'up' }); }
   }
 
-  function update(list, parallel) {
+  const drop = r => { r.node.remove(); r.mon.remove(); };
+  function update(list, parallel, screens = {}) {
     parallel = Math.min(4, parallel); // у кімнаті чотири столи
     const ids = new Set(list.map(t => t.id));
-    for (const [id, r] of recs) if (!ids.has(id)) { r.node.remove(); recs.delete(id); if (r.carrier) { r.carrier.job = null; home(r.carrier); } }
+    for (const [id, r] of recs) if (!ids.has(id)) { drop(r); recs.delete(id); if (r.carrier) { r.carrier.job = null; home(r.carrier); } }
     const recent = new Set(list.filter(t => t.status === 'done').slice(-8).map(t => t.id));
     for (const t of list) {
       let r = recs.get(t.id);
       const want = AT[t.status];
-      if (t.status === 'done' && !recent.has(t.id)) { if (r) { r.node.remove(); recs.delete(t.id); if (r.carrier) { r.carrier.job = null; home(r.carrier); } } continue; }
+      if (t.status === 'done' && !recent.has(t.id)) { if (r) { drop(r); recs.delete(t.id); if (r.carrier) { r.carrier.job = null; home(r.carrier); } } continue; }
       if (!r) {
         const node = document.createElement('button');
         node.onclick = () => onOpen(t.id); folders.append(node);
-        r = { node, at: null, to: null, toSlot: -1 }; recs.set(t.id, r);
+        const mon = document.createElement('button'); mon.className = 'mon'; mon.hidden = true; mon.onclick = () => onScreen(t.id); folders.append(mon);
+        r = { node, mon, at: null, to: null, toSlot: -1 }; recs.set(t.id, r);
         r.slot = freeSlot(want, r); r.at = want;
       }
-      r.want = want; r.task = t;
+      r.want = want; r.task = t; r.view = seen(t, screens[t.id]);
+      const src = shotOf(t, r.view);
+      if (src !== r.src) { r.src = src; if (!src) r.shot = null; else { const img = new Image(); img.onload = () => { if (r.src === src) r.shot = img; }; img.src = src; } }
+      const what = `Екран агента: ${verb(r.view).toLowerCase()}${r.view.title ? ` ${r.view.title}` : ''}`;
+      if (r.mon.title !== what) { r.mon.title = what; r.mon.setAttribute('aria-label', `Завдання ${t.num}. ${what}`); }
       r.node.textContent = t.num; r.node.title = t.title;
       r.node.setAttribute('aria-label', `Завдання ${t.num}: ${t.title}. ${BY[want].name}`);
       r.node.className = t.status === 'failed' ? 'bad' : t.status === 'approval' || t.ask ? 'you' : t.status === 'done' ? 'ok' : '';
@@ -198,18 +206,53 @@ export function createOffice({ canvas, labels, folders, onOpen }) {
     add(u.fy + 74, () => { box(g, u.cx - 8, u.fy + 24, 16, 14, '#2b2024'); box(g, u.cx - 7, u.fy + 25, 14, 12, '#3a4a5c'); wood(g, u.x + 34, u.fy + 38, 84, 28, 8, '#8d5530'); box(g, u.x + 109, u.fy + 32, 6, 4, '#e0b04a'); box(g, u.x + 111, u.fy + 36, 2, 7, '#2b2024'); });
     for (const [r, big] of [[p, 1], [w, 0], [v, 1]]) { add(r.fy + 98, () => plant(g, r.x + 3, r.fy + 98, big)); add(r.fy + 97, () => plant(g, r.x + 138, r.fy + 97, !big)); }
     for (const r of ROOMS.filter(r => r.role)) for (let i = 0; i < 4; i++) {
-      const t = desk(r, i), m = t.x + 16;
+      const t = desk(r, i), m = t.x + 12;
       add(t.y + 16, () => {
         wood(g, t.x, t.y - 2, 50, 12, 6);
         const on = working(r.id, i);
-        box(g, m, t.y - 13, 18, 13, '#1d1a26'); box(g, m + 1, t.y - 12, 16, 10, on ? '#173f47' : '#39424d'); box(g, m + 6, t.y, 6, 2, '#1d1a26');
-        if (on) for (let k = 0; k < 4; k++) box(g, m + 3, t.y - 11 + k * 2, 3 + (k * 5 + Math.floor(time * 3) * 3 + i) % 10, 1, ['#7fe0cf', '#ffd27a', '#fff', '#7fe0cf'][k]);
-        else box(g, m + 3, t.y - 11, 4, 1, '#5b6673');
+        box(g, m, t.y - 16, 26, 16, '#1d1a26'); box(g, m + 10, t.y, 6, 2, '#1d1a26');
+        if (on) monitor(m + 1, t.y - 15, on, i); else { box(g, m + 1, t.y - 15, 24, 13, '#39424d'); box(g, m + 3, t.y - 13, 6, 1, '#5b6673'); }
         box(g, m + 2, t.y + 5, 13, 3, '#dfe3e3'); box(g, t.x + (i % 2 ? 4 : 42), t.y + 2, 4, 4, '#f3f0e6');
       });
       add(t.y + 32.500, () => { box(g, t.x + 19, t.y + 27, 12, 6, '#1d1a26'); box(g, t.x + 20, t.y + 28, 10, 3, '#5a6880'); box(g, t.x + 24, t.y + 33, 2, 2, '#1d1a26'); box(g, t.x + 21, t.y + 35, 8, 1, '#1d1a26'); });
     }
     return out;
+  }
+  // Маленький екран 24×13: малює те, що агент робить насправді
+  const LINES = [17, 12, 19, 8, 15, 18, 10, 14];
+  function monitor(x, y, rec, i) {
+    const s = rec.view, k = Math.floor(time * 4) + i * 3, run = !s.done, fill = c => box(g, x, y, 24, 13, c), bar = c => box(g, x, y, 24, 2, c);
+    if (rec.shot) {
+      g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      const h = Math.min(rec.shot.height, rec.shot.width * 13 / 24); g.drawImage(rec.shot, 0, 0, rec.shot.width, h, x, y, 24, 13); g.restore();
+    } else if (s.kind === 'folder' || s.kind === 'count') {
+      fill('#f6f1e2'); bar('#e0a83c');
+      if (s.kind === 'count') for (let n = 0; n < 6; n++) { const h = 2 + (n * 5 + (run ? k : 0)) % 7; box(g, x + 2 + n * 4 - (n > 3 ? 1 : 0), y + 12 - h, 2, h, n % 2 ? '#177e89' : '#e2713a'); }
+      else for (let n = 0; n < 4; n++) { const l = (n + (run ? k >> 1 : 0)) % 8; box(g, x + 2, y + 3 + n * 2.5, 3, 2, l % 3 ? '#8fb7c9' : '#e0a83c'); box(g, x + 7, y + 4 + n * 2.5, LINES[l] * .8, 1, '#7d7a70'); }
+    } else if (s.kind === 'read') {
+      fill('#fbfbf6'); for (let n = 0; n < 5; n++) { if (run && k % 5 === n) box(g, x + 1, y + 1 + n * 2.4, 22, 2, '#ffe38a'); box(g, x + 2, y + 2 + n * 2.4, LINES[n], 1, '#6c7880'); }
+    } else if (s.kind === 'write') {
+      fill('#fbfbf6'); const n = run ? k % 16 : 15; for (let j = 0; j < 5; j++) { const w = Math.min(LINES[j], Math.max(0, (n - j * 3) * 7)); if (w) box(g, x + 2, y + 2 + j * 2.4, w, 1, j ? '#6c7880' : '#0c6b60'); }
+      if (k % 2) box(g, x + 20, y + 10, 1, 2, '#0c6b60');
+    } else if (s.kind === 'edit') {
+      fill('#1b2430'); for (let n = 0; n < 5; n++) box(g, x + 2, y + 2 + n * 2.2, LINES[n + 1], 1, n < 2 ? '#e8667a' : '#6fd08c');
+    } else if (s.kind === 'command') {
+      fill('#0b0f0d'); box(g, x + 2, y + 2, 2, 1, '#ffd27a'); box(g, x + 5, y + 2, 11, 1, '#fff'); for (let n = 0; n < Math.min(4, s.lines.length - 1 || k % 4); n++) box(g, x + 2, y + 4 + n * 2, LINES[(n + (run ? k : 0)) % 8], 1, '#56d68a');
+      if (k % 2) box(g, x + 20, y + 10, 2, 1, '#56d68a');
+    } else if (s.kind === 'web') {
+      fill('#eef4fb'); bar('#8b98a8'); box(g, x + 1, y, 1, 1, '#e8667a'); box(g, x + 3, y, 1, 1, '#ffd27a'); box(g, x + 4, y + 7, 16, 1, '#c6d3e2'); box(g, x + 4, y + 7, 2 + k * 2 % 15, 1, '#2f7fd0');
+    } else if (s.kind === 'search') {
+      fill('#eef4fb'); box(g, x + 3, y + 4, 18, 4, '#fff'); const d = run ? k % 12 : 5; box(g, x + 4 + d, y + 3, 5, 5, '#2f7fd0'); box(g, x + 5 + d, y + 4, 3, 3, '#dff0ff'); box(g, x + 9 + d, y + 8, 2, 2, '#2f7fd0');
+    } else if (s.kind === 'move') {
+      fill('#173f47'); box(g, x + 2, y + 4, 6, 5, '#e0a83c'); box(g, x + 16, y + 4, 6, 5, '#e0a83c'); box(g, x + 8 + (run ? k % 7 : 6), y + 5, 2, 3, '#fff');
+    } else if (s.kind === 'delete') {
+      fill('#3a1a20'); for (let n = 0; n < 7; n++) { box(g, x + 9 + n, y + 3 + n, 1, 1, '#ff8a98'); box(g, x + 15 - n, y + 3 + n, 1, 1, '#ff8a98'); }
+    } else if (s.kind === 'ask') {
+      fill(k % 4 < 2 ? '#d9532c' : '#a83c1c'); box(g, x + 11, y + 2, 2, 6, '#fff'); box(g, x + 11, y + 9, 2, 2, '#fff');
+    } else {
+      fill('#173f47'); for (let n = 0; n < 3; n++) box(g, x + 6 + n * 5, y + (k % 3 === n ? 4 : 5), 3, 3, k % 3 === n ? '#7fe0cf' : '#3d7e85');
+    }
+    if (s.done && s.kind !== 'ask') { box(g, x + 17, y + 11, 7, 2, '#1d1a26'); for (let n = 0; n < 3; n++) box(g, x + 18 + n * 2, y + 11.5, 1, 1, k % 3 === n ? '#7fe0cf' : '#51606b'); }
   }
   function working(id, i) {
     const a = agents.find(a => a.role === id && a.i === i);
@@ -244,6 +287,9 @@ export function createOffice({ canvas, labels, folders, onOpen }) {
     const used = new Set();
     for (const [id, r] of recs) {
       r.node.hidden = r.slot < 0;
+      const sits = r.slot >= 0 && !r.held && !r.carrier && BY[r.at].role && r.want === r.at;
+      r.mon.hidden = !sits;
+      if (sits) { const d = desk(BY[r.at], r.slot); place(r.mon, d.x + 25, d.y - 8); }
       if (r.slot < 0) continue;
       const p = r.held ? { x: r.carrier.x, y: r.carrier.y - 23 } : spot(r.at, r.slot);
       place(r.node, p.x, p.y);
@@ -254,7 +300,7 @@ export function createOffice({ canvas, labels, folders, onOpen }) {
       const text = r.task.ask ? 'Потрібен ваш дозвіл' : r.task.log.at(-1)?.text ?? '', t = desk(BY[r.at], r.slot);
       if (n.textContent !== text) n.textContent = text;
       n.className = `say${r.task.ask ? ' need' : ''}`;
-      place(n, t.x + 25, t.y - 14);
+      place(n, t.x + 25, t.y - 17);
     }
     for (const [id, n] of says) if (!used.has(id)) { n.remove(); says.delete(id); }
   }

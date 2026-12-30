@@ -1,6 +1,6 @@
 {
   "name": "vulyk",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "private": true,
   "type": "module",
   "description": "Дошка завдань для ШІ-агентів: план, робота, перевірка, ваше рішення",

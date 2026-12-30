@@ -42,6 +42,8 @@ let claude = await claudeStatus(), browserFound = await hasBrowser();
 const connector = createConnector({ changed: () => changed(), done: refreshClaude });
 async function refreshClaude() { claude = await claudeStatus(); browserFound = await hasBrowser(); changed(); pump(); }
 const answers = new Map();
+const screens = new Map(), shots = new Map(); // екрани агентів живуть лише в пам'яті й на диск не потрапляють
+let shotCount = 0;
 const running = new Map();
 const clients = new Set();
 const updater = createUpdater({ version: VERSION, busy: () => running.size > 0, changed: () => changed() });
@@ -61,13 +63,15 @@ const ready = () => settings.engine === 'claude' ? claude.loggedIn : hasKey();
 const NOT_READY = 'Спершу підключіть Claude у налаштуваннях.';
 const state = () => {
   const { apiKey, ...rest } = settings;
-  return { version: VERSION, update: updater.info, connect: connector.info, tasks: db.tasks, epics: db.epics, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, browserFound, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
+  return { version: VERSION, update: updater.info, connect: connector.info, tasks: db.tasks, epics: db.epics, screens: Object.fromEntries(screens), settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, browserFound, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
 };
-let timer;
-function changed() {
+let timer, unsaved = false;
+function changed(keep = true) {
+  unsaved ||= keep;
   timer ??= setTimeout(() => {
     timer = undefined;
-    persist('tasks.json', db);
+    if (unsaved) persist('tasks.json', db);
+    unsaved = false;
     const data = `data: ${JSON.stringify(state())}\n\n`;
     for (const c of clients) c.write(data);
   }, 80);
@@ -144,7 +148,14 @@ async function gate(epic, signal) {
 }
 function prepare(task, signal) {
   const update = patch => { if (!signal.aborted) { Object.assign(task, patch); changed(); } };
-  const log = (who, text) => { if (signal.aborted) return; task.log.push({ at: Date.now(), who, text: String(text).slice(0, 300) }); task.log = task.log.slice(-200); changed(); };
+  const log = (who, text) => { if (signal.aborted) return; task.log.push({ at: Date.now(), who, text: String(text).slice(0, 300) }); task.log = task.log.slice(-200); if (text.startsWith?.('Шукає в інтернеті: ')) show(who, { kind: 'search', title: text.slice(19), lines: [] }); changed(); };
+  const show = (who, { image, done, ...s }) => {
+    if (signal.aborted) return;
+    const old = screens.get(task.id);
+    if (done) { if (!old) return; screens.set(task.id, { ...old, done }); return changed(false); }
+    if (image) { shots.set(task.id, image); s.shot = ++shotCount; }
+    screens.set(task.id, { who, at: Date.now(), ...s }); changed(false);
+  };
   let line = Promise.resolve();
   const ask = q => (line = line.catch(() => {}).then(() => {
     signal.throwIfAborted();
@@ -163,10 +174,10 @@ function prepare(task, signal) {
   }));
   const dir = dirOf(task);
   const access = { ...task.access, folders: task.access.folders.filter(f => settings.folders.includes(f)) };
-  const makeBox = say => createToolbox({ dir, taskId: task.id, access, dataDir: DATA, backupDir: path.join(DATA, 'backups', task.id), browser, ask, log: say, signal, owned: task.epic ? task.files : null });
+  const makeBox = (say, who) => createToolbox({ show: s => show(who, s), dir, taskId: task.id, access, dataDir: DATA, backupDir: path.join(DATA, 'backups', task.id), browser, ask, log: say, signal, owned: task.epic ? task.files : null });
   const client = !task.demo && settings.engine === 'api' && hasKey() ? new Anthropic({ apiKey: settings.apiKey || process.env.ANTHROPIC_API_KEY }) : null;
   update({ model: task.demo ? null : settings.model });
-  return { task, dir, makeBox, ask, client, settings: { ...settings }, signal, log, update, port: PORT, dataDir: DATA };
+  return { task, dir, makeBox, show, ask, client, settings: { ...settings }, signal, log, update, port: PORT, dataDir: DATA };
 }
 async function work(task, signal) {
   const job = prepare(task, signal), epic = task.epic && db.epics.find(e => e.id === task.epic);
@@ -182,7 +193,7 @@ async function finish({ task, signal, update, log }, run) {
     await run();
   } catch (e) {
     if (!signal.aborted) { update({ status: 'failed', error: explain(e) }); log('system', task.error); }
-  }
+  } finally { screens.delete(task.id); shots.delete(task.id); }
 }
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
@@ -292,12 +303,18 @@ async function route(req, res) {
   if (parts[0] !== 'api') {
     if (mutating) throw new HttpError(405, 'Не підтримується.');
     const name = pathname === '/' ? 'index.html' : parts.join('/');
-    if (!['index.html', 'app.js', 'office.js', 'map.js', 'theme.js', 'style.css', 'icon.svg'].includes(name)) throw new HttpError(404, 'Не знайдено.');
+    if (!['index.html', 'app.js', 'office.js', 'screen.js', 'map.js', 'theme.js', 'style.css', 'icon.svg'].includes(name)) throw new HttpError(404, 'Не знайдено.');
     return sendFile(res, path.join(here, 'public', name), { 'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" });
   }
   const [, area, id, action] = parts;
   if (area === 'ping') return json(res, { app: 'vulyk' });
   if (area === 'state' && !mutating) return json(res, state());
+  if (area === 'shot' && !mutating) {
+    const s = shots.get(id);
+    if (!s) throw new HttpError(404, 'Знімка немає.');
+    res.writeHead(200, { 'content-type': s.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    return res.end(s.data);
+  }
   if (area === 'events' && !mutating) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
     res.write(`data: ${JSON.stringify(state())}\n\n`);

@@ -53,7 +53,7 @@ export async function splitEpic(job) {
   log('lead', epic.comment ? 'Змінює план за вашим зауваженням' : 'Ділить проєкт на частини');
   if (epic.demo) { await pause(job.signal)(3500); return { title: epic.title, parts: tidyParts(DEMO) }; }
   const before = epic.comment && epic.parts?.length ? `\n\n<попередній_план>\n${epic.parts.map((p, i) => `${i + 1}. ${p.title} (хвиля ${p.wave}): ${p.task}`).join('\n')}\n</попередній_план>\n\n<зауваження_замовника>\n${epic.comment}\n</зауваження_замовника>` : '';
-  const out = await runAgent({ ...job, role: 'read', system: SPLIT_SYSTEM, schema: SPLIT, box: job.makeBox(t => log('lead', t)), log: t => log('lead', t), search: false,
+  const out = await runAgent({ ...job, role: 'read', system: SPLIT_SYSTEM, schema: SPLIT, box: job.makeBox(t => log('lead', t), 'lead'), log: t => log('lead', t), search: false,
     prompt: `<проєкт>\n${epic.brief}\n</проєкт>${accessText(epic.access)}${before}` });
   return { title: out.title || epic.title, parts: tidyParts(out.parts) };
 }
@@ -67,7 +67,7 @@ export async function reviewWave(job, parts) {
     const again = Boolean(epic.comment);
     return { passed: !again, summary: again ? 'Приклад: зауваження передано останній частині.' : 'Демонстрація: частини узгоджені між собою. Справжньої перевірки не було.', issues: again ? [{ part: known.at(-1).part, text: epic.comment }] : [] };
   }
-  const out = await runAgent({ ...job, role: 'read', system: LEAD_SYSTEM, schema: LEAD, box: job.makeBox(t => log('arch', t)), log: t => log('arch', t), search: false,
+  const out = await runAgent({ ...job, role: 'read', system: LEAD_SYSTEM, schema: LEAD, box: job.makeBox(t => log('arch', t), 'arch'), log: t => log('arch', t), search: false,
     prompt: `<проєкт>\n${epic.brief}\n</проєкт>\n\n<частини>\n${describe(parts)}\n</частини>\nГотові хвилі: 1-${epic.wave} з ${epic.waves}.\n\n<звіти>\n${known.map(p => `Частина ${p.part}:\n${p.report}\nКритерії:\n${bullets(p.plan.criteria)}`).join('\n\n')}\n</звіти>`
       + (epic.comment ? `\n\n<зауваження_замовника>\n${epic.comment}\n</зауваження_замовника>` : '') });
   const issues = out.issues.filter(i => known.some(p => p.part === i.part));
@@ -88,15 +88,15 @@ const DEMO = [
   D('Збірка й інструкція', 'Зібрати все разом і написати інструкцію.', 'інструкція.md', 3),
 ];
 
-export async function demoPart({ task, dir, signal, log, update, ask }) {
+export async function demoPart({ task, dir, signal, log, update, ask, show }) {
   const wait = pause(signal), k = task.part, slow = 0.7 + (k * 37 % 10) / 10, file = path.extname(task.files[0]) ? task.files[0] : `${task.files[0]}/демо.md`;
   for (const round of k === 2 ? [1, 2] : [1]) {
     update({ status: 'working', round }); log('work', round > 1 ? 'Доопрацьовує, коло 2' : 'Починає роботу'); await wait(1800 * slow);
-    if (k > 1) { log('work', 'Читає структура.md'); await wait(2200 * slow); }
+    if (k > 1) { log('work', 'Читає структура.md'); show('work', { kind: 'read', title: 'структура.md', lines: ['Сторінки: головна, послуги, запис', 'Кольори: синій і білий', 'Назви файлів: латиницею'] }); await wait(2200 * slow); }
     if (k === 5) await ask({ kind: 'demo', text: 'Запустити перевірку форми?', detail: 'Це приклад запиту. У демо нічого не запускається.' });
     await writeFile(dir, file, `Демонстраційний файл частини ${k}: ${task.title}.\nШІ над ним не працював. Коло: ${round}.\n`);
-    log('work', `Записує ${path.basename(file)}`); await wait(2600 * slow);
-    update({ status: 'reviewing', report: 'Демонстрація. ШІ не викликався.' }); log('review', `Читає ${path.basename(file)}`); await wait(3000 * slow);
+    log('work', `Записує ${path.basename(file)}`); show('work', { kind: 'write', title: path.basename(file), lines: [`Демонстраційний файл частини ${k}: ${task.title}.`, 'ШІ над ним не працював.'] }); await wait(2600 * slow);
+    update({ status: 'reviewing', report: 'Демонстрація. ШІ не викликався.' }); log('review', `Читає ${path.basename(file)}`); show('review', { kind: 'read', title: path.basename(file), lines: [`Демонстраційний файл частини ${k}: ${task.title}.`, 'ШІ над ним не працював.'] }); await wait(3000 * slow);
     const passed = k !== 2 || round === 2;
     update({ review: { passed, summary: passed ? 'Приклад успішної перевірки.' : 'Приклад повернення.', issues: passed ? [] : ['Приклад зауваження контролера'] } });
     log('review', passed ? 'Перевірку пройдено (демо)' : 'Знайдено проблем: 1 (демо)'); await wait(700);

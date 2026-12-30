@@ -102,8 +102,12 @@ test('демо не викликає ШІ, ключ не віддається, �
   assert.doesNotMatch(await (await fetch(`${a.url}/api/state`)).text(), /sk-secret/);
   assert.equal((await a.post('/api/tasks', { brief: 'x' }, { origin: 'https://evil.example' })).status, 403);
   await a.post('/api/tasks', { brief: 'Покажи', demo: true });
-  const q = await a.asked(); await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
-  const x = await a.until('approval');
+  const q = await a.asked(), screens = async () => (await (await fetch(`${a.url}/api/state`)).json()).screens;
+  assert.equal((await screens())[q.id].kind, 'write'); assert.equal((await screens())[q.id].who, 'work');
+  await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
+  const x = await a.until('approval'); await sleep(200);
+  assert.deepEqual(await screens(), {}); assert.equal((await fetch(`${a.url}/api/shot/${x.id}`)).status, 404);
+  assert.doesNotMatch(await fs.readFile(path.join(a.data, 'tasks.json'), 'utf8'), /"screens"|"kind": ?"write"/);
   assert.equal(a.api.calls.length, 0);
   const f = await fetch(`${a.url}/files/${x.id}/${encodeURIComponent('демо-результат.md')}`);
   assert.equal(f.status, 200); assert.match(f.headers.get('content-security-policy'), /^sandbox/);
@@ -132,11 +136,11 @@ test('робота через вхід Claude: команда чекає на д
 async function box(t, access = {}, reply = { allow: true }) {
   const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-'))); t.after(() => fs.rm(base, { recursive: true, force: true }));
   for (const d of ['data/task', 'мої', 'чужі']) await fs.mkdir(path.join(base, d), { recursive: true });
-  const asks = [], dataDir = path.join(base, 'data'), browser = createBrowser(dataDir);
+  const asks = [], shows = [], dataDir = path.join(base, 'data'), browser = createBrowser(dataDir);
   t.after(() => browser.close());
-  const b = createToolbox({ dir: path.join(dataDir, 'task'), taskId: 'x', dataDir, backupDir: path.join(dataDir, 'backups'), browser, log() {}, signal: new AbortController().signal,
+  const b = createToolbox({ dir: path.join(dataDir, 'task'), taskId: 'x', dataDir, backupDir: path.join(dataDir, 'backups'), browser, log() {}, show: x => shows.push(x), signal: new AbortController().signal,
     access: { folders: [path.join(base, 'мої')], browser: true, commands: true, sites: [], ...access }, ask: async q => { asks.push(q); return reply; } });
-  return { base, asks, dataDir, call: (n, i) => b.call('work', n, i) };
+  return { base, asks, shows, dataDir, note: x => b.note(x), call: (n, i) => b.call('work', n, i) };
 }
 
 test('папки: межі, секрети, копії перед зміною', async t => {
@@ -167,6 +171,20 @@ test('папки: розміри, дати, типи й точні копії', 
   const copies = s.split('Точні копії')[1];
   assert.match(copies, /a\.jpg .* = фото\/b\.jpg/); assert.doesNotMatch(copies, /c\.jpg/); assert.doesNotMatch(s, /\.env/);
   await assert.rejects(call('folder_summary', { path: path.join(base, 'чужі') }), /Немає доступу/);
+});
+
+test('екран агента: показує справжні дії, відмову й секрети не показує', async t => {
+  const { base, call, shows, note } = await box(t), mine = path.join(base, 'мої'), last = () => shows.filter(s => !s.done).at(-1);
+  await fs.writeFile(path.join(mine, 'звіт.md'), 'рядок 1\nрядок 2'); await fs.writeFile(path.join(mine, '.env'), 'секрет');
+  await call('list_folder', { path: mine }); assert.equal(last().kind, 'folder'); assert.ok(last().lines.some(l => /^звіт\.md \| /.test(l))); assert.deepEqual(shows.at(-1), { done: true });
+  await call('read_file', { path: path.join(mine, 'звіт.md') }); assert.deepEqual(last(), { kind: 'read', title: 'звіт.md', lines: ['рядок 1', 'рядок 2'] });
+  await fs.writeFile(path.join(mine, 'a.png'), Buffer.from('iVBORw0KGgo=', 'base64')); await call('read_file', { path: path.join(mine, 'a.png') }); assert.equal(last().image.type, 'image/png');
+  await call('run_command', { command: 'echo один&& echo два', cwd: mine, reason: 'перевірка' }); assert.equal(last().kind, 'command'); assert.match(last().lines.join('\n'), /^> echo один[^]*\nодин\s*\nдва/);
+  note('Порівнюю файли'); assert.deepEqual(last(), { kind: 'think', title: '', lines: ['Порівнюю файли'] });
+  const n = shows.filter(s => !s.done).length;
+  await assert.rejects(call('read_file', { path: path.join(mine, '.env') }), /секретні/); assert.equal(shows.filter(s => !s.done).length, n);
+  const no = await box(t, {}, { allow: false }); await fs.writeFile(path.join(no.base, 'мої', 'b.txt'), 'x');
+  await assert.rejects(no.call('delete_file', { path: path.join(no.base, 'мої', 'b.txt') }), /не дозволив/); assert.ok(!no.shows.some(s => s.kind === 'delete'));
 });
 
 test('вибір папки: лише видимі папки, системні місця не вибираються', async t => {

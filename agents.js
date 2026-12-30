@@ -53,6 +53,7 @@ function addCost(task, usage, model) {
 }
 
 export async function runAgent(job) {
+  job.box.show({ kind: 'think', title: '', lines: [] });
   if (job.settings.engine === 'claude') return runClaude(job);
   const { client, task, settings, signal, system, prompt, role, schema, box, log } = job;
   const tools = [...box.defs[role].map(d => ({ ...d, eager_input_streaming: true })), ...(job.search ? [SEARCH] : [])];
@@ -85,6 +86,7 @@ export async function runAgent(job) {
     if (msg.stop_reason === 'max_tokens') throw new TaskError('Відповідь агента вийшла задовгою. Розбийте завдання на менші частини.');
     retries = 0;
     messages.push({ role: 'assistant', content: msg.content });
+    if (!schema) for (const b of msg.content) if (b.type === 'text') box.note(b.text);
     for (const b of msg.content) if (b.type === 'server_tool_use' && b.name === 'web_search') log(`Шукає в інтернеті: ${b.input?.query || ''}`);
     if (msg.stop_reason === 'pause_turn') continue;
     if (msg.stop_reason === 'tool_use') {
@@ -119,7 +121,7 @@ export const pause = signal => ms => new Promise((ok, no) => {
 export async function runTask({ client, task, project = '', makeBox, settings, signal, log, update, port, dataDir }) {
   const agent = (role, rest) => {
     const say = t => log(role, t);
-    return runAgent({ client, task, settings, signal, port, dataDir, role: role === 'work' ? 'work' : 'read', system: SYSTEM[role], search: settings.webSearch && role !== 'plan', box: makeBox(say), log: say, ...rest });
+    return runAgent({ client, task, settings, signal, port, dataDir, role: role === 'work' ? 'work' : 'read', system: SYSTEM[role], search: settings.webSearch && role !== 'plan', box: makeBox(say, role), log: say, ...rest });
   };
   const access = accessText(task.access);
   if (!task.plan) {
@@ -154,16 +156,16 @@ export async function runTask({ client, task, project = '', makeBox, settings, s
   }
 }
 
-export async function runDemo({ task, dir, signal, log, update, ask }) {
+export async function runDemo({ task, dir, signal, log, update, ask, show }) {
   const wait = pause(signal);
   update({ status: 'planning' }); log('plan', 'Складає план і критерії'); await wait(4000);
   update({ plan: { title: task.title, steps: ['Розібрати завдання', 'Підготувати результат', 'Перечитати й виправити'], criteria: ['Результат відповідає завданню', 'Немає вигаданих фактів'], assumptions: ['Це демонстрація: ШІ не викликався'] } });
   for (const round of [1, 2]) {
-    update({ status: 'working', round }); log('work', round > 1 ? 'Доопрацьовує, коло 2' : 'Починає роботу'); await wait(4500);
+    update({ status: 'working', round }); log('work', round > 1 ? 'Доопрацьовує, коло 2' : 'Починає роботу'); show('work', { kind: 'think', title: '', lines: [] }); await wait(4500);
     await writeFile(dir, 'демо-результат.md', `# Демонстраційний файл\n\nЦе приклад того, де з'явиться результат. ШІ над завданням не працював.\n\nВаше завдання:\n\n${task.brief}\n\nКоло роботи: ${round}\n`);
-    log('work', 'Записує демо-результат.md'); await wait(1500);
+    log('work', 'Записує демо-результат.md'); show('work', { kind: 'write', title: 'демо-результат.md', lines: ['# Демонстраційний файл', '', 'ШІ над завданням не працював.', '', ...task.brief.split('\n').slice(0, 5)] }); await wait(1500);
     if (round === 1) await ask({ kind: 'demo', text: 'Відкрити сайт example.com?', detail: 'Це приклад запиту. У демо нічого не відкривається.' });
-    update({ status: 'reviewing' }); log('review', 'Перевіряє результат'); await wait(4000);
+    update({ status: 'reviewing' }); log('review', 'Перевіряє результат'); show('review', { kind: 'read', title: 'демо-результат.md', lines: ['# Демонстраційний файл', '', 'ШІ над завданням не працював.'] }); await wait(4000);
     const passed = round === 2;
     update({ review: { passed, summary: passed ? 'Демонстрацію завершено. Справжньої перевірки не було.' : 'Приклад повернення на доопрацювання.', issues: passed ? [] : ['Приклад зауваження контролера'] } });
     log('review', passed ? 'Перевірку пройдено (демо)' : 'Знайдено проблем: 1 (демо)'); await wait(1000);
