@@ -1,0 +1,40 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        node: [20, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # Запуск так, як у людини, що щойно розпакувала архів
+      - name: Start on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -FilePath "$PWD\Start Vulyk.bat"
+          foreach ($i in 1..60) { try { if ((Invoke-WebRequest http://127.0.0.1:4317/ -UseBasicParsing).StatusCode -eq 200) { "Vulyk started"; exit 0 } } catch {}; Start-Sleep 2 }
+          exit 1
+      - name: Start on Mac
+        if: runner.os == 'macOS'
+        run: |
+          "./Start Vulyk.command" > start.log 2>&1 &
+          for i in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:4317/ && echo "Vulyk started" && exit 0; sleep 2; done
+          cat start.log; exit 1
+      - run: npm ci
+        if: always()
+      - run: npm test
+        if: always()
