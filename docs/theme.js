@@ -1,5 +1,5 @@
-// Вмикає збережену тему до першого малювання сторінки.
+// Сайт світлий. Темним він стає, лише якщо людина сама натиснула кнопку теми.
 (() => {
-  let saved; try { saved = localStorage.getItem('theme'); } catch {}
-  document.documentElement.dataset.theme = saved === 'light' || saved === 'dark' ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  let saved; try { saved = localStorage.getItem('site-theme'); } catch {}
+  document.documentElement.dataset.theme = saved === 'dark' ? 'dark' : 'light';
 })();

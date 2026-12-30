@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -290,4 +290,9 @@ test('великий проєкт: автоматичні хвилі, зупин
     await sleep(40);
   }
   assert.fail(JSON.stringify((await state(a)).epics));
+});
+
+test('сайт показує ту саму програму, що й public', async () => {
+  const { status, stderr } = spawnSync(process.execPath, [path.join(root, 'site.mjs'), '--check'], { encoding: 'utf8' });
+  assert.equal(status, 0, stderr);
 });
