@@ -197,8 +197,8 @@ test('оновлення: нова версія видна, пошкоджени
 });
 
 test('підключення Claude: встановлення, вхід, скасування, пошкоджений файл', { skip: process.platform === 'win32' && 'на Windows це перевіряє встановлювач зі справжнім Claude Code' }, async t => {
-  for (const [port, broken] of [[4401, false], [4402, true]]) {
-    const s = fakeRelease({ broken }).listen(0, '127.0.0.1'); await once(s, 'listening'); t.after(() => s.close());
+  for (const [port, broken, how] of [[4401, false, {}], [4402, true, { broken: true }], [4403, false, { lost: true }], [4404, false, { noZst: true }]]) {
+    const s = fakeRelease(how).listen(0, '127.0.0.1'); await once(s, 'listening'); t.after(() => s.close());
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-home-')); t.after(() => fs.rm(home, { recursive: true, force: true }));
     const a = await app(t, () => say(''), port, 'claude', { HOME: home, PATH: '/usr/bin:/bin', VULYK_CLAUDE: '', VULYK_CLAUDE_RELEASES: `http://127.0.0.1:${s.address().port}` });
     const st = async () => (await fetch(`${a.url}/api/state`)).json();

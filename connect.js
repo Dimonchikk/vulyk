@@ -52,12 +52,12 @@ export function createConnector({ changed, done }) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-claude-')), name = process.platform === 'win32' ? 'claude.exe' : 'claude', bin = path.join(dir, name);
     try {
       const pull = (from, to, m) => download({ browser_download_url: `${BASE}/${version}/${PLATFORM}/${from}`, digest: `sha256:${m.checksum}`, size: m.size }, to, p => { if (p !== info.progress) set({ progress: p }); }, signal);
-      if (small) {
-        await pull('claude.zst', `${bin}.zst`, small);
+      // Якщо стисненого файлу немає або він пошкоджений, беремо повний
+      if (small && await pull(path.basename(small.binary || `${name}.zst`), `${bin}.zst`, small).then(() => true, e => { signal.throwIfAborted(); console.error(`Стиснений файл: ${e.message}`); return false; })) {
         set({ step: 'install' });
         await pipeline(createReadStream(`${bin}.zst`), zlib.createZstdDecompress(), createWriteStream(bin), { signal });
         if (await sha256(bin) !== full.checksum) throw new Error('Файл пошкоджено під час завантаження.');
-      } else { await pull(name, bin, full); set({ step: 'install' }); }
+      } else { set({ progress: 0 }); await pull(name, bin, full); set({ step: 'install' }); }
       await fs.chmod(bin, 0o755);
       const r = await run(['install', 'latest'], bin, signal, 10 * 60000);
       if (r.code !== 0 || !await findClaude()) throw new Error(r.late ? 'Встановлення триває надто довго.' : `Встановлення не завершилося. ${r.text.trim().split('\n').at(-1)?.slice(0, 200) || ''}`.trim());
