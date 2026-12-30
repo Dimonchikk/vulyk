@@ -41,5 +41,5 @@ export function screen(t, s, place) {
   const name = s.kind === 'ask' || s.kind === 'search' ? '' : s.title;
   return el('div', `tv is-${s.kind}${s.done || s.wait ? ' is-done' : ''}`, '',
     el('div', 'tv-bar', '', el('span', 'tv-lamps', '', el('i'), el('i'), el('i')), el('b', '', name ? `${verb(s)}: ${name}` : verb(s)), !['ask', 'off', 'think'].includes(s.kind) && el('small', '', s.wait ? 'Чекає на ваш дозвіл' : s.done ? 'Зроблено, думає далі' : 'Зараз')),
-    el('div', 'tv-body', '', body));
+    el('div', 'tv-body', '', body, s.cut && el('small', 'tv-cut', 'Показано початок файлу')));
 }

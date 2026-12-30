@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { dateText, listFiles, safePath, readForAgent, sizeText, summarize, writeFile, replaceInFile } from './files.js';
@@ -22,6 +23,7 @@ const WRITE = [
   tool('move_file', 'Переміщує або перейменовує файл. Не замінює наявних файлів.', { from: P, to: P }),
   tool('delete_file', 'Видаляє файл після дозволу замовника. Копія зберігається.', { path: P }),
 ];
+const FOLDER = [tool('ask_folder', 'Просить замовника дозволити папку, якої немає в розділі «доступ», і чекає на відповідь. Проси лише ту, без якої завдання не виконати.', { folder: str('Повний шлях або одна з назв: Завантаження, Документи, Робочий стіл'), reason: str('Навіщо вона потрібна, одним простим реченням') })];
 const COMMAND = [tool('run_command', 'Запускає одну команду в терміналі після дозволу замовника. Ліміт 2 хвилини.', { command: str('Команда'), cwd: P, reason: str('Навіщо вона потрібна, простими словами') })];
 const BROWSER = [
   tool('browser_open', 'Відкриває сторінку в браузері та повертає її текст і пронумеровані елементи.', { url: str('Повна адреса') }),
@@ -44,9 +46,17 @@ export async function checkFolder(raw, dataDir) {
   return full;
 }
 
-export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser, ask, log, signal, owned = null, show = () => {} }) {
+export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser, ask, log, signal, owned = null, show = () => {}, places = null, grant = async () => {}, refuse = () => {} }) {
   let busy = 0;
-  const head = (text, n = 14) => String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n|\r/).slice(0, n).map(l => l.slice(0, 140));
+  const rowsOf = text => String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n|\r/);
+  const short = (l, n) => l.length <= n ? l : `${l.slice(0, n - 1).replace(/\s+\S{0,20}$/, '')}…`;
+  const head = (text, n = 14) => rowsOf(text).slice(0, n).map(l => short(l, 140));
+  // Початок тексту, який поміщається на екран агента: довгі рядки переносяться, а не обриваються
+  function sheet(text, rows = 18, width = 88) {
+    const all = rowsOf(text), lines = [];
+    for (let left = rows; lines.length < all.length && left > 0; left -= Math.max(1, Math.ceil(lines.at(-1).length / width))) lines.push(short(all[lines.length], left * width));
+    return { lines, ...((lines.length < all.length || lines.at(-1) !== all[lines.length - 1]) && { cut: true }) };
+  }
   // Знімок сторінки для екрана агента. Якщо не вийшов, робота триває без нього.
   async function picture(page, note = '') {
     const image = await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css', timeout: 2500 }).catch(() => null);
@@ -54,8 +64,8 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
   }
   const sites = access.sites;
   const defs = {
-    read: READ,
-    work: [...READ, ...WRITE, ...(access.browser ? BROWSER : []), ...(access.commands ? COMMAND : [])],
+    read: [...READ, ...(places ? FOLDER : [])],
+    work: [...READ, ...WRITE, ...(places ? FOLDER : []), ...(access.browser ? BROWSER : []), ...(access.commands ? COMMAND : [])],
   };
   async function locate(p) {
     if (typeof p !== 'string') throw new Error('Потрібен шлях.');
@@ -70,7 +80,7 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
       if ([full, real].some(x => SECRET.test(path.relative(root, x)) || x === data || x.startsWith(data + path.sep))) throw new Error('Службові й секретні файли закриті для агентів.');
       return { root, full, own: false };
     }
-    throw new Error('Немає доступу до цієї папки. Замовник може дозволити її під час створення завдання.');
+    throw new Error(`Немає доступу до цієї папки. ${places ? 'Якщо без неї завдання не виконати, попроси її через ask_folder.' : 'Замовник її не дозволяв.'}`);
   }
   // У великому проєкті кожен агент змінює лише файли своєї частини.
   async function target(p) {
@@ -90,6 +100,23 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     if (!a.allow) throw new Error('Замовник не дозволив цю дію. Не намагайся обійти відмову: знайди інший шлях або поясни, що лишилося незробленим.');
     return a;
   };
+  const inside = (root, p) => p === root || p.startsWith(root + path.sep);
+  // Папку відкриває лише замовник: агент називає її, а програма перевіряє й показує повний шлях.
+  async function folder(raw, reason) {
+    const name = raw.trim().replace(/^[«"']+|[»"']+$/g, '').toLowerCase(), same = { downloads: 'завантаження', documents: 'документи', desktop: 'робочий стіл' };
+    const known = (await places()).slice(0, 4).filter(p => ['завантаження', 'документи', 'робочий стіл'].includes(p.name.toLowerCase()));
+    const place = known.find(p => p.name.toLowerCase() === (same[name] || name));
+    if (!place && !path.isAbsolute(raw.trim())) throw new Error(`Вкажи повний шлях або одну з назв: ${known.map(p => `${p.name} (${p.path})`).join(', ')}.`);
+    const full = await checkFolder(place ? place.path : raw, dataDir), home = await fs.realpath(os.homedir());
+    if (inside(full, home)) throw new Error('Це завелика папка. Попроси конкретну, наприклад «Завантаження».');
+    if (access.folders.some(f => inside(f, full))) return `Доступ уже є: ${full}`;
+    if ((access.refused || []).some(f => inside(f, full) || inside(full, f))) throw new Error('Замовник уже відмовив у доступі до цієї папки. Не проси знову: поясни, що лишилося незробленим.');
+    const title = known.find(p => path.resolve(p.path) === full)?.name || path.basename(full);
+    try { await allow('folder', `Відкрити агенту папку «${title}»?`, `${full}\n\nНавіщо: ${short(reason.replace(/\s+/g, ' ').trim(), 200)}\n\nАгент зможе читати й змінювати файли в цій папці. Перед видаленням запитає.`, false); }
+    catch (e) { if (!signal.aborted) refuse(full); throw e; }
+    await grant(full);
+    return `Замовник дозволив папку: ${full}`;
+  }
   async function site(raw) {
     const u = checkUrl(raw);
     if (sites.includes(u.hostname)) return u;
@@ -164,10 +191,10 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     },
     async read_file({ path: p, offset }) { const { root, full } = await locate(p); log(`Читає ${path.basename(full)}`);
       const out = await readForAgent(root, full, Number.isInteger(offset) && offset > 0 ? offset : 0), media = Array.isArray(out) && out[0];
-      show({ kind: 'read', title: path.basename(full), lines: media ? [media.type === 'image' ? 'Дивиться на зображення' : 'Читає документ PDF'] : head(out), ...(media?.type === 'image' && { image: { type: media.source.media_type, data: Buffer.from(media.source.data, 'base64') } }) });
+      show({ kind: 'read', title: path.basename(full), lines: media ? [media.type === 'image' ? 'Дивиться на зображення' : 'Читає документ PDF'] : sheet(out).lines, ...(!media && sheet(out).cut && { cut: true }), ...(media?.type === 'image' && { image: { type: media.source.media_type, data: Buffer.from(media.source.data, 'base64') } }) });
       return out;
     },
-    async write_file({ path: p, content }) { const l = await target(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); show({ kind: 'write', title: path.basename(l.full), lines: head(content) }); return 'Збережено.'; },
+    async write_file({ path: p, content }) { const l = await target(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); show({ kind: 'write', title: path.basename(l.full), ...sheet(content) }); return 'Збережено.'; },
     async replace_in_file({ path: p, old_text, new_text }) { const l = await target(p); if (!l.own) await backup(l.full); await replaceInFile(l.root, l.full, old_text, new_text); log(`Редагує ${path.basename(l.full)}`); show({ kind: 'edit', title: path.basename(l.full), lines: [...head(old_text, 6).map(x => `- ${x}`), ...head(new_text, 7).map(x => `+ ${x}`)] }); return 'Замінено.'; },
     async move_file({ from, to }) {
       const a = await target(from), b = await target(to);
@@ -178,6 +205,7 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
       log(`Переміщує ${path.basename(a.full)}`); show({ kind: 'move', title: path.basename(a.full), lines: [a.full, b.full] }); return 'Переміщено.';
     },
     async delete_file({ path: p }) { const l = await target(p); await allow('delete', 'Видалити файл?', l.full, true); await backup(l.full); await fs.unlink(l.full); log(`Видаляє ${path.basename(l.full)}`); show({ kind: 'delete', title: path.basename(l.full), lines: [l.full, 'Копію збережено'] }); return 'Видалено, копію збережено.'; },
+    async ask_folder({ folder: f, reason }) { return folder(f, reason); },
     async run_command({ command: c, cwd, reason }) { const { full } = await locate(cwd); await allow('command', reason || 'Запустити команду?', `${c}\n\nПапка: ${full}`, false); log(`Запускає: ${c}`); return command(c, full); },
     async browser_open({ url }) { const u = await site(url); log(`Відкриває ${u.hostname}`); show({ kind: 'web', title: u.hostname, lines: ['Відкриває сторінку'] }); const page = await browser.page(taskId); await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 30000 }); return view(page); },
     async browser_read() { const page = browser.current(taskId); if (!page) throw new Error('Сторінку ще не відкрито.'); return view(page); },
@@ -199,7 +227,7 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
   return {
     defs, show,
     // Проміжні думки агента показуємо, лише поки він не зайнятий інструментом
-    note(text) { if (!busy && String(text).trim()) show({ kind: 'think', title: '', lines: head(String(text).trim(), 10) }); },
+    note(text) { if (!busy && String(text).trim()) show({ kind: 'think', title: '', lines: sheet(String(text).trim(), 10, 80).lines }); },
     async call(role, name, input) {
       const def = defs[role].find(d => d.name === name);
       if (!def) throw new Error(`Інструмент ${name} недоступний.`);

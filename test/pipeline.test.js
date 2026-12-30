@@ -133,13 +133,13 @@ test('робота через вхід Claude: команда чекає на д
   assert.equal((await fetch(`${a.url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 });
 
-async function box(t, access = {}, reply = { allow: true }) {
+async function box(t, access = {}, reply = { allow: true }, extra = () => ({})) {
   const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-'))); t.after(() => fs.rm(base, { recursive: true, force: true }));
   for (const d of ['data/task', 'мої', 'чужі']) await fs.mkdir(path.join(base, d), { recursive: true });
   const asks = [], shows = [], dataDir = path.join(base, 'data'), browser = createBrowser(dataDir);
   t.after(() => browser.close());
   const b = createToolbox({ dir: path.join(dataDir, 'task'), taskId: 'x', dataDir, backupDir: path.join(dataDir, 'backups'), browser, log() {}, show: x => shows.push(x), signal: new AbortController().signal,
-    access: { folders: [path.join(base, 'мої')], browser: true, commands: true, sites: [], ...access }, ask: async q => { asks.push(q); return reply; } });
+    access: { folders: [path.join(base, 'мої')], browser: true, commands: true, sites: [], ...access }, ask: async q => { asks.push(q); return reply; }, ...extra(base) });
   return { base, asks, shows, dataDir, note: x => b.note(x), call: (n, i) => b.call('work', n, i) };
 }
 
@@ -173,6 +173,55 @@ test('папки: розміри, дати, типи й точні копії', 
   await assert.rejects(call('folder_summary', { path: path.join(base, 'чужі') }), /Немає доступу/);
 });
 
+test('папки: агент просить доступ, замовник вирішує', async t => {
+  const granted = [], refused = [], folders = [];
+  const make = reply => box(t, { get folders() { return folders; }, refused }, reply, base => ({ places: async () => [{ name: 'Завантаження', path: path.join(base, 'чужі') }], grant: async f => { granted.push(f); folders.push(f); }, refuse: f => refused.push(f) }));
+  const no = await make({ allow: false }), foreign = path.join(no.base, 'чужі');
+  await assert.rejects(no.call('list_folder', { path: foreign }), /ask_folder/);
+  await assert.rejects(no.call('ask_folder', { folder: 'Завантаження', reason: 'Порахувати' }), /не дозволив/); assert.deepEqual(refused, [foreign]); assert.equal(granted.length, 0);
+  await assert.rejects(no.call('ask_folder', { folder: foreign, reason: 'Ще раз' }), /уже відмовив/); assert.equal(no.asks.length, 1); // двічі про те саме не питає
+  await assert.rejects(no.call('list_folder', { path: foreign }), /Немає доступу/);
+  const yes = await make({ allow: true }), mine = path.join(yes.base, 'чужі'); await fs.writeFile(path.join(mine, 'b.txt'), 'x');
+  assert.match(await yes.call('ask_folder', { folder: '«Downloads»', reason: 'Порахувати файли' }), /дозволив/);
+  assert.equal(yes.asks[0].kind, 'folder'); assert.match(yes.asks[0].text, /«Завантаження»/); assert.ok(yes.asks[0].detail.startsWith(mine)); assert.match(yes.asks[0].detail, /Порахувати файли/);
+  assert.match(await yes.call('list_folder', { path: mine }), /b\.txt/);
+  assert.match(await yes.call('ask_folder', { folder: mine, reason: '' }), /уже є/); assert.equal(yes.asks.length, 1);
+  for (const [f, why] of [[os.homedir(), /завелика/], [path.dirname(os.homedir()), /завелика|Системні/], [path.parse(mine).root, /диск/], [yes.dataDir, /службові/], [path.join(mine, 'немає'), /Такої папки немає/], ['Музика', /повний шлях/]]) await assert.rejects(yes.call('ask_folder', { folder: f, reason: 'x' }), why);
+  assert.equal(yes.asks.length, 1);
+});
+
+test('папка на запит: дозвіл діє одразу й зберігається, контролер не просить', async t => {
+  const mine = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'папка-'))); t.after(() => fs.rm(mine, { recursive: true, force: true })); await fs.writeFile(path.join(mine, 'мій.txt'), 'привіт');
+  const seen = {}, use = (name, input) => ({ blocks: [{ type: 'tool_use', id: 'f1', name, input }], stop: 'tool_use' });
+  const a = await app(t, p => {
+    const who = role(p), first = p.messages.length === 1; if (first) seen[who] = { tools: p.tools.map(x => x.name), text: JSON.stringify(p.messages[0]) };
+    if (who === 'plan') return first ? use('ask_folder', { folder: mine, reason: 'Прочитати файл' }) : say({ title: 'Папка', steps: ['а'], criteria: ['б'], assumptions: [] });
+    if (who === 'work') { if (first) return use('list_folder', { path: mine }); seen.list = JSON.stringify(p.messages.at(-1)); return say('Готово'); }
+    return say({ passed: true, summary: 'так', issues: [] });
+  }, 4407);
+  await a.post('/api/tasks', { brief: 'Прочитай файл' });
+  const q = await a.asked(); assert.equal(q.ask.kind, 'folder');
+  await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
+  const x = await a.until('approval'); assert.deepEqual(x.access.folders, [mine]);
+  assert.match(seen.list, /мій\.txt/); assert.ok(seen.work.text.includes(path.basename(mine))); assert.ok(!seen.review.tools.includes('ask_folder'));
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(a.data, 'settings.json'), 'utf8')).folders, [mine]);
+});
+
+test('папка на запит: у великому проєкті дозвіл спільний для всіх частин', async t => {
+  const mine = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'папка-'))); t.after(() => fs.rm(mine, { recursive: true, force: true }));
+  const part = (title, file, wave) => ({ title, task: `зроби ${title}`, criteria: ['є'], files: [file], wave });
+  const a = await app(t, p => {
+    const who = role(p);
+    if (who === 'split') return say({ title: 'Проєкт', parts: [part('перша', 'a.md', 1), part('друга', 'b.md', 2)] });
+    if (who === 'work' && p.messages.length === 1) return { blocks: [{ type: 'tool_use', id: 'f1', name: 'ask_folder', input: { folder: mine, reason: 'Дані' } }], stop: 'tool_use' };
+    return who === 'work' ? say('Готово') : say({ passed: true, summary: 'так', issues: [] });
+  }, 4408);
+  const { id } = await (await a.post('/api/tasks', { brief: 'Великий', epic: true })).json();
+  await epicIs(a, 'check'); await a.post(`/api/epics/${id}/start`);
+  const q = await a.asked(); assert.equal(q.ask.kind, 'folder'); await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
+  const s = await epicIs(a, 'accept'); assert.deepEqual([s.epics[0], ...s.tasks].map(x => x.access.folders), [[mine], [mine], [mine]]);
+});
+
 test('екран агента: показує справжні дії, відмову й секрети не показує', async t => {
   const { base, call, shows, note } = await box(t), mine = path.join(base, 'мої'), last = () => shows.filter(s => !s.done).at(-1);
   await fs.writeFile(path.join(mine, 'звіт.md'), 'рядок 1\nрядок 2'); await fs.writeFile(path.join(mine, '.env'), 'секрет');
@@ -181,6 +230,8 @@ test('екран агента: показує справжні дії, відм�
   await fs.writeFile(path.join(mine, 'a.png'), Buffer.from('iVBORw0KGgo=', 'base64')); await call('read_file', { path: path.join(mine, 'a.png') }); assert.equal(last().image.type, 'image/png');
   await call('run_command', { command: 'echo один&& echo два', cwd: mine, reason: 'перевірка' }); assert.equal(last().kind, 'command'); assert.match(last().lines.join('\n'), /^> echo один[^]*\nодин\s*\nдва/);
   note('Порівнюю файли'); assert.deepEqual(last(), { kind: 'think', title: '', lines: ['Порівнюю файли'] });
+  await call('write_file', { path: 'довгий.md', content: `${'слово '.repeat(60).trim()}\nкінець` }); assert.equal(last().lines[0].length, 359); assert.equal(last().lines[1], 'кінець'); assert.ok(!last().cut);
+  await call('write_file', { path: 'великий.md', content: 'слово '.repeat(2000) }); assert.ok(last().cut); assert.match(last().lines[0], /слово…$/);
   const n = shows.filter(s => !s.done).length;
   await assert.rejects(call('read_file', { path: path.join(mine, '.env') }), /секретні/); assert.equal(shows.filter(s => !s.done).length, n);
   const no = await box(t, {}, { allow: false }); await fs.writeFile(path.join(no.base, 'мої', 'b.txt'), 'x');

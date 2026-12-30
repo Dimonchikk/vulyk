@@ -34,7 +34,7 @@ function showScreen(id) { watched = id; watchKey = ''; store('tv-seen', '1'); $(
 function renderScreen() {
   const t = watched && state.tasks.find(t => t.id === watched);
   if (!t) { if ($('tv').open) $('tv').close(); return; }
-  const now = state.screens?.[t.id], s = t.ask && now && now.kind !== 'think' ? { ...now, wait: true } : watch(t, now), on = ACTIVE.includes(t.status), who = WORKER[t.status] || 'system', last = t.log.at(-1);
+  const now = state.screens?.[t.id], s = !t.ask ? watch(t, now) : now && now.kind !== 'think' ? { ...now, wait: true } : { kind: 'ask', title: 'Агент чекає на вашу відповідь', lines: [] }, on = ACTIVE.includes(t.status), who = WORKER[t.status] || 'system', last = t.log.at(-1);
   const key = JSON.stringify([s, t.status, t.title, last?.text]);
   if (key === watchKey) return;
   watchKey = key;
@@ -328,7 +328,7 @@ function renderFolders() {
   const rows = all.map(f => el('div', { className: 'item' },
     el('label', { title: f }, el('input', { type: 'checkbox', checked: picked.has(f), onchange: e => { e.target.checked ? picked.add(f) : picked.delete(f); renderAccess(); } }), el('span', { textContent: f })),
     el('button', { type: 'button', className: 'link', textContent: 'Прибрати', onclick: () => api('folders', { remove: f }) })));
-  $('folders').replaceChildren(...rows.length ? rows : [el('p', { className: 'hint', textContent: 'Виберіть папки, з якими агент може працювати. До решти файлів доступу не буде.' })],
+  $('folders').replaceChildren(...rows.length ? rows : [el('p', { className: 'hint', textContent: 'Виберіть папки, з якими агент може працювати. Якщо знадобиться інша, він спершу запитає.' })],
     el('div', { className: 'add' }, el('button', { type: 'button', className: 'quiet', textContent: 'Вибрати…', onclick: () => goTo() }), path, el('button', { type: 'button', className: 'quiet', textContent: 'Додати', onclick: add })));
 }
 // Власне вікно вибору: системне з фонової програми може сховатися позаду або не відкритися.

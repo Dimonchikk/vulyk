@@ -111,7 +111,7 @@ export async function runAgent(job) {
 
 export const bullets = a => a.map((x, i) => `${i + 1}. ${x}`).join('\n');
 
-export const accessText = a => `\n\n<доступ>\nПапка завдання: повний доступ.\n${a.folders.length ? `Папки замовника:\n${a.folders.join('\n')}` : 'Інших папок немає.'}\nБраузер: ${a.browser ? 'так' : 'ні'}. Команди на комп’ютері (${process.platform}): ${a.commands ? 'так, з дозволу замовника' : 'ні'}.\n</доступ>`;
+export const accessText = (a, ask = true) => `\n\n<доступ>\nПапка завдання: повний доступ.\n${a.folders.length ? `Папки замовника:\n${a.folders.join('\n')}` : 'Інших папок немає.'}${ask ? '\nЯкщо завдання стосується папки замовника, якої тут немає, попроси її через ask_folder до початку роботи: він дозволить її одним натисканням. Проси лише ту, без якої не обійтися. Якщо відмовив, не проси знову.' : ''}${a.refused?.length ? `\nЗамовник не дозволив: ${a.refused.join(', ')}` : ''}\nБраузер: ${a.browser ? 'так' : 'ні'}. Команди на комп’ютері (${process.platform}): ${a.commands ? 'так, з дозволу замовника' : 'ні'}.\n</доступ>`;
 export const pause = signal => ms => new Promise((ok, no) => {
   const t = setTimeout(() => { signal.removeEventListener('abort', stop); ok(); }, ms * (Number(process.env.VULYK_DEMO_SPEED) || 1));
   const stop = () => { clearTimeout(t); no(new Error('aborted')); };
@@ -123,11 +123,10 @@ export async function runTask({ client, task, project = '', makeBox, settings, s
     const say = t => log(role, t);
     return runAgent({ client, task, settings, signal, port, dataDir, role: role === 'work' ? 'work' : 'read', system: SYSTEM[role], search: settings.webSearch && role !== 'plan', box: makeBox(say, role), log: say, ...rest });
   };
-  const access = accessText(task.access);
   if (!task.plan) {
     update({ status: 'planning' });
     log('plan', 'Складає план і критерії');
-    const plan = await agent('plan', { prompt: `<завдання>\n${task.brief}\n</завдання>${access}`, schema: PLAN });
+    const plan = await agent('plan', { prompt: `<завдання>\n${task.brief}\n</завдання>${accessText(task.access)}`, schema: PLAN });
     update({ plan, title: plan.title || task.title });
     log('plan', `План готовий: кроків ${plan.steps.length}, критеріїв ${plan.criteria.length}`);
   }
@@ -138,7 +137,7 @@ export async function runTask({ client, task, project = '', makeBox, settings, s
     update({ status: 'working', round });
     log('work', round > 1 ? `Доопрацьовує, коло ${round}` : 'Починає роботу');
     const report = await agent('work', {
-      prompt: `${brief()}${access}\n\n<план>\n${bullets(task.plan.steps)}\n</план>`
+      prompt: `${brief()}${accessText(task.access)}\n\n<план>\n${bullets(task.plan.steps)}\n</план>`
         + (issues.length ? `\n\n<зауваження_контролера>\n${bullets(issues)}\n</зауваження_контролера>` : '')
         + (issues.length || task.feedback.length || round > 1 ? '\n\nУ папці вже є попередній результат. Переглянь його і виправ, а не починай з нуля.' : ''),
     });
@@ -146,7 +145,7 @@ export async function runTask({ client, task, project = '', makeBox, settings, s
     log('review', 'Перевіряє результат');
     const review = await agent('review', {
       schema: REVIEW,
-      prompt: `${brief()}${access}\n\n<звіт_виконавця>\n${report}\n</звіт_виконавця>\n\n<журнал_дій>\n${task.log.filter(l => l.who === 'work' || l.who === 'you').slice(-80).map(l => l.text).join('\n')}\n</журнал_дій>`,
+      prompt: `${brief()}${accessText(task.access, false)}\n\n<звіт_виконавця>\n${report}\n</звіт_виконавця>\n\n<журнал_дій>\n${task.log.filter(l => l.who === 'work' || l.who === 'you').slice(-80).map(l => l.text).join('\n')}\n</журнал_дій>`,
     });
     review.passed = review.passed && review.issues.length === 0;
     update({ review });

@@ -18,7 +18,7 @@ const askWindows = () => new Promise(ok => {
   p.on('error', () => ok([])); p.on('close', () => ok(out.split(/\r?\n/).map(s => s.trim())));
 });
 let known;
-async function places() {
+export async function places() {
   const home = os.homedir();
   known ??= WIN ? askWindows() : Promise.resolve([]);
   const real = await soon(known, 4000, []);

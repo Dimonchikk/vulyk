@@ -9,7 +9,7 @@ import { MODELS, TaskError, runTask, runDemo } from './agents.js';
 import { listFiles, safePath, writeFile } from './files.js';
 import { createBrowser } from './browser.js';
 import { checkFolder, createToolbox } from './toolbox.js';
-import { browse } from './folders.js';
+import { browse, places } from './folders.js';
 import { createUpdater } from './update.js';
 import { createConnector, hasBrowser } from './connect.js';
 import { claudeStatus, handleMcp, setOwn } from './claude.js';
@@ -173,8 +173,13 @@ function prepare(task, signal) {
     });
   }));
   const dir = dirOf(task);
-  const access = { ...task.access, folders: task.access.folders.filter(f => settings.folders.includes(f)) };
-  const makeBox = (say, who) => createToolbox({ show: s => show(who, s), dir, taskId: task.id, access, dataDir: DATA, backupDir: path.join(DATA, 'backups', task.id), browser, ask, log: say, signal, owned: task.epic ? task.files : null });
+  // Список папок живий: дозвіл діє одразу, а прибрана в програмі папка одразу закривається.
+  const access = { ...task.access, get folders() { return task.access.folders.filter(f => settings.folders.includes(f)); }, get refused() { return task.access.refused || []; } };
+  const epic = task.epic && db.epics.find(e => e.id === task.epic), team = () => epic ? [epic, ...partsOf(epic)] : [task]; // у проєкті рішення спільне для всіх частин
+  const remember = (key, full) => { for (const t of team()) t.access = { ...t.access, [key]: [...new Set([...(t.access[key] || []), full])] }; };
+  const grant = async full => { if (!settings.folders.includes(full)) { settings.folders.push(full); await persist('settings.json', settings); } remember('folders', full); changed(); };
+  const refuse = full => { remember('refused', full); changed(); };
+  const makeBox = (say, who) => createToolbox({ show: s => show(who, s), places: ['review', 'arch'].includes(who) ? null : places, grant, refuse, dir, taskId: task.id, access, dataDir: DATA, backupDir: path.join(DATA, 'backups', task.id), browser, ask, log: say, signal, owned: task.epic ? task.files : null });
   const client = !task.demo && settings.engine === 'api' && hasKey() ? new Anthropic({ apiKey: settings.apiKey || process.env.ANTHROPIC_API_KEY }) : null;
   update({ model: task.demo ? null : settings.model });
   return { task, dir, makeBox, show, ask, client, settings: { ...settings }, signal, log, update, port: PORT, dataDir: DATA };
@@ -222,7 +227,7 @@ const actions = {
     if (!['approval', 'done'].includes(t.status)) throw new HttpError(409, 'Завдання ще в роботі.');
     const text = String(b.comment || '').trim();
     if (!text) throw new HttpError(400, 'Напишіть, що змінити.');
-    t.feedback.push(text.slice(0, 20000)); t.status = 'queued'; t.review = null;
+    t.feedback.push(text.slice(0, 20000)); t.status = 'queued'; t.review = null; delete t.access.refused; // після зауваження агент може попросити папку ще раз
     t.log.push({ at: Date.now(), who: 'you', text: `Повернуто: ${text.slice(0, 200)}` });
   },
   stop(t) {
@@ -233,7 +238,7 @@ const actions = {
   retry(t) {
     if (t.status !== 'failed') throw new HttpError(409, 'Завдання не зупинене.');
     if (running.has(t.id)) throw new HttpError(409, 'Агент ще завершує роботу. Спробуйте за мить.');
-    Object.assign(t, { status: 'queued', error: null });
+    Object.assign(t, { status: 'queued', error: null }); delete t.access.refused;
   },
   open(t) { openPath(dirOf(t)); },
   answer(t, b) {
@@ -257,7 +262,7 @@ const epicActions = {
     if (!['check', 'accept', 'done'].includes(e.status)) throw new HttpError(409, 'Проєкт ще в роботі.');
     const text = String(b.comment || '').trim();
     if (!text) throw new HttpError(400, 'Напишіть, що змінити.');
-    e.log.push({ at: Date.now(), who: 'you', text: `Зауваження: ${text.slice(0, 200)}` });
+    e.log.push({ at: Date.now(), who: 'you', text: `Зауваження: ${text.slice(0, 200)}` }); for (const x of [e, ...partsOf(e)]) delete x.access.refused;
     Object.assign(e, { comment: text.slice(0, 20000), fixes: 0, status: e.status === 'check' ? 'queued' : 'running' });
   },
   auto(e, b) { e.auto = b.on === true; },
