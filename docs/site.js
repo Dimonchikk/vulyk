@@ -74,12 +74,14 @@ if (!calm) {
   const seen = new IntersectionObserver(list => list.forEach(({ target: n, isIntersecting }) => {
     if (!isIntersecting) return;
     seen.unobserve(n);
-    const words = n.textContent, start = performance.now(), size = n.offsetHeight;
-    n.setAttribute('aria-label', words); n.style.minHeight = `${size}px`;
+    // Справжні літери одразу стоять на своїх місцях, лише прозорі, а випадкові малюються поверх. Тому рядки не переламуються.
+    const words = n.textContent, start = performance.now();
+    const letters = [...words].map(c => { if (/\s/.test(c)) return c; const s = document.createElement('span'); s.className = 'raw'; s.textContent = c; return s; });
+    n.setAttribute('aria-label', words); n.replaceChildren(...letters);
     const draw = () => {
       const done = (performance.now() - start) / 34;
-      n.textContent = [...words].map((c, i) => /\s/.test(c) || i < done - 7 ? c : i < done ? noise[Math.random() * noise.length | 0] : '\u2007').join('');
-      if (done - 7 < words.length) setTimeout(draw, 40); else { n.textContent = words; n.style.minHeight = ''; }
+      letters.forEach((s, i) => { if (s.className !== 'raw') return; if (i < done - 7) { s.className = ''; delete s.dataset.c; } else if (i < done) s.dataset.c = noise[Math.random() * noise.length | 0]; });
+      if (done - 7 < letters.length) setTimeout(draw, 40); else { n.textContent = words; n.removeAttribute('aria-label'); }
     };
     draw();
   }), { threshold: .4 });

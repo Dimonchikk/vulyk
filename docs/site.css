@@ -4,6 +4,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.55 "Sofia Sans","Segoe UI",system-ui,sans-serif}
 a{color:inherit}button,input{font:inherit;color:inherit}:focus-visible{outline:3px solid var(--fire);outline-offset:3px}
 h1,h2{font-family:"Sofia Sans Extra Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:.94;margin:0;text-wrap:balance}
+.raw{position:relative;color:transparent}.raw::after{content:attr(data-c);position:absolute;left:50%;top:0;transform:translateX(-50%);line-height:normal;color:var(--ink)}
 h1{font-size:clamp(48px,7vw,104px)}h2{font-size:clamp(44px,6vw,84px)}
 header{position:fixed;inset:0 0 auto;z-index:5;display:flex;align-items:center;gap:28px;padding:14px clamp(18px,4vw,56px);transition:background .3s,color .3s}
 header.over{background:#0b0908;color:#f6e9dc}header.solid{background:var(--bg);border-bottom:1px solid var(--line)}
