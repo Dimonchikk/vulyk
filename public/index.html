@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вулик</title>
+<link rel="icon" href="/icon.svg">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><h1>Вулик</h1></div>
+  <div class="switch" role="group" aria-label="Вигляд">
+    <button id="to-board" aria-pressed="true">Дошка</button><button id="to-office" aria-pressed="false">Офіс</button>
+  </div>
+  <div class="tools">
+    <button id="link" class="quiet"><i></i><span></span></button>
+    <button id="theme" class="quiet icon" aria-label="Змінити тему">
+      <svg class="sun" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.800v2M10 16.200v2M1.800 10h2M16.200 10h2M4.200 4.200l1.400 1.400M14.400 14.400l1.400 1.400M4.200 15.800l1.400-1.400M14.400 5.600l1.400-1.400"/></svg>
+      <svg class="moon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M16.800 12.200A7.200 7.200 0 0 1 7.800 3.200a7.200 7.200 0 1 0 9 9z"/></svg>
+    </button>
+    <button id="settings-open" class="quiet">Налаштування</button>
+  </div>
+</header>
+<p id="offline" class="notice" hidden>Програму зупинено. Запустіть «Вулик» знову, і сторінка під’єднається сама.</p>
+<main>
+  <section id="asks" aria-label="Запити агентів" aria-live="polite"></section>
+  <form id="composer">
+    <label for="brief">Що зробити?</label>
+    <div class="box">
+      <textarea id="brief" rows="3" placeholder="Наприклад: розклади файли в папці «Завантаження» за типами і склади список того, що можна видалити"></textarea>
+      <div class="bar">
+        <label class="chip">Додати файли<input id="attach" type="file" multiple></label>
+        <span class="pop"><button type="button" id="folders-open" class="chip" aria-expanded="false">Папки</button>
+          <span id="folders" hidden></span></span>
+        <button type="button" id="use-browser" class="chip" aria-pressed="false" title="Агент відкриватиме сайти в окремому вікні. Про кожен новий сайт спершу запитає.">Браузер</button>
+        <button type="button" id="use-commands" class="chip" aria-pressed="false" title="Агент зможе запускати програми. Про кожну команду спершу запитає.">Команди</button>
+        <span class="grow"></span>
+        <button id="demo" type="button" class="link">Показати демо</button>
+        <button class="primary">Доручити</button>
+      </div>
+    </div>
+    <p id="given" class="hint"></p>
+  </form>
+  <section id="board" aria-label="Дошка завдань"></section>
+  <section id="office" aria-label="Офіс агентів" hidden>
+    <div id="stage"><canvas id="canvas" width="480" height="302" aria-hidden="true"></canvas><div id="labels"></div><div id="folders-map"></div></div>
+  </section>
+</main>
+<aside id="drawer" aria-label="Завдання" hidden></aside>
+<dialog id="settings">
+  <form id="settings-form">
+    <h2>Налаштування</h2>
+    <fieldset>
+      <legend>Підключення Claude</legend>
+      <label class="check"><input type="radio" name="engine" value="claude">Мій акаунт Claude</label>
+      <div id="claude-box" class="sub"></div>
+      <label class="check"><input type="radio" name="engine" value="api">API-ключ з оплатою за використання</label>
+      <div id="api-box" class="sub">
+        <label>Ключ<input name="apiKey" type="password" autocomplete="off"></label>
+        <p class="hint" id="key-hint"></p>
+        <button type="button" id="key-remove" class="link danger">Видалити ключ</button>
+        <label>Ліміт на завдання, $<input name="budget" type="number" min="0.1" max="100" step="0.1" required></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Як працюють агенти</legend>
+      <div class="pair">
+        <label>Модель<select name="model"></select></label>
+        <label>Ретельність<select name="effort"><option value="low">Швидко</option><option value="medium">Звичайно</option><option value="high">Ретельно</option></select></label>
+        <label>Завдань одночасно<input name="parallel" type="number" min="1" max="4" required></label>
+        <label>Доопрацювань після перевірки<input name="maxReworks" type="number" min="0" max="5" required></label>
+      </div>
+      <label class="check"><input name="webSearch" type="checkbox">Дозволити пошук в інтернеті</label>
+    </fieldset>
+    <div class="bar"><span class="grow"></span><button type="button" id="settings-close" class="quiet">Скасувати</button><button class="primary">Зберегти</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

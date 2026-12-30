@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { safePath } from '../files.js';
+import { checkFolder, createToolbox } from '../toolbox.js';
+import { createBrowser, checkUrl } from '../browser.js';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Імітація сервера ШІ: відповідає у форматі потоку Messages API.
+function fakeApi(script) {
+  const calls = [];
+  const srv = http.createServer(async (req, res) => {
+    let raw = ''; for await (const c of req) raw += c;
+    const p = JSON.parse(raw); calls.push({ params: p, headers: req.headers });
+    const { blocks, stop } = script(p, calls.length);
+    const send = (type, d) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    send('message_start', { message: { id: 'msg_1', type: 'message', role: 'assistant', model: p.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1000, output_tokens: 1 } } });
+    blocks.forEach((b, index) => {
+      if (b.type === 'text') {
+        send('content_block_start', { index, content_block: { type: 'text', text: '' } });
+        send('content_block_delta', { index, delta: { type: 'text_delta', text: b.text } });
+      } else {
+        send('content_block_start', { index, content_block: { ...b, input: {} } });
+        send('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(b.input) } });
+      }
+      send('content_block_stop', { index });
+    });
+    send('message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 500 } });
+    send('message_stop', {}); res.end();
+  });
+  return new Promise(ok => srv.listen(0, '127.0.0.1', () => ok({ calls, url: `http://127.0.0.1:${srv.address().port}`, close: () => { srv.closeAllConnections(); srv.close(); } })));
+}
+const say = v => ({ blocks: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }], stop: 'end_turn' });
+const role = p => p.system.startsWith('Ти планувальник') ? 'plan' : p.system.startsWith('Ти виконавець') ? 'work' : 'review';
+
+async function app(t, script, port, engine = 'api', env = {}) {
+  const api = await fakeApi(script);
+  const data = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-'));
+  const proc = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: port, VULYK_DATA: data, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: api.url, VULYK_DEMO_SPEED: '0.01', VULYK_CLAUDE: path.join(root, 'test', 'fake-claude.mjs'), ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(async () => { proc.kill(); api.close(); await fs.rm(data, { recursive: true, force: true }); });
+  await new Promise(ok => proc.stdout.once('data', ok));
+  const url = `http://127.0.0.1:${port}`;
+  const post = (p, b = {}, headers = {}) => fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: url, ...headers }, body: JSON.stringify(b) });
+  const task = async () => (await (await fetch(`${url}/api/state`)).json()).tasks[0];
+  const until = async status => { for (let i = 0; i < 100; i++) { const x = await task(); if (x.status === status) return x; await sleep(50); } assert.fail(`не дочекались ${status}: ${JSON.stringify(await task())}`); };
+  const asked = async () => { for (let i = 0; i < 200; i++) { const x = await task(); if (x.ask) return x; await sleep(50); } assert.fail(`немає запиту: ${JSON.stringify(await task())}`); };
+  await post('/api/settings', { engine });
+  return { api, data, url, post, task, until, asked };
+}
+
+test('план, робота, повернення контролером, доопрацювання, рішення замовника', async t => {
+  let reviews = 0;
+  const a = await app(t, p => {
+    const last = p.messages.at(-1).content;
+    if (role(p) === 'plan') return say({ title: 'Тест', steps: ['а'], criteria: ['є файл'], assumptions: [] });
+    if (role(p) === 'work') return p.messages.length === 1
+      ? { blocks: [{ type: 'tool_use', id: 'tu_1', name: 'write_file', input: { path: 'звіт.md', content: 'готово' } }, { type: 'tool_use', id: 'tu_2', name: 'write_file', input: { path: '../../../втеча.txt', content: 'x' } }], stop: 'tool_use' }
+      : (assert.equal(last.length, 2), assert.equal(last[1].is_error, true), say('Зроблено'));
+    return say(++reviews === 1 ? { passed: false, summary: 'ні', issues: ['виправ абзац'] } : { passed: true, summary: 'так', issues: [] });
+  }, 4391);
+  assert.equal((await a.post('/api/tasks', { brief: 'Зроби звіт', files: [{ name: '../дані.txt', data: Buffer.from('1').toString('base64') }] })).status, 201);
+  let x = await a.until('approval');
+  assert.equal(x.round, 2); assert.equal(x.review.passed, true); assert.ok(x.cost > 0);
+  const files = (await (await fetch(`${a.url}/api/tasks/${x.id}/files`)).json()).map(f => f.path).sort();
+  assert.deepEqual(files, ['звіт.md', 'матеріали/дані.txt'].sort());
+  const second = a.api.calls.filter(c => role(c.params) === 'work')[2];
+  assert.match(JSON.stringify(second.params.messages), /виправ абзац/);
+  assert.equal(second.params.fallbacks, 'default');
+  await a.post(`/api/tasks/${x.id}/return`, { comment: 'зроби коротше' });
+  await sleep(100); x = await a.until('approval');
+  assert.match(JSON.stringify(a.api.calls.filter(c => role(c.params) === 'work').at(-1).params.messages[0]), /зроби коротше/);
+  await a.post(`/api/tasks/${x.id}/approve`); assert.equal((await a.task()).status, 'done');
+});
+
+test('ліміт витрат зупиняє завдання', async t => {
+  const a = await app(t, p => role(p) === 'plan' ? say({ title: 'Т', steps: [], criteria: [], assumptions: [] }) : { blocks: [{ type: 'tool_use', id: 'x', name: 'list_files', input: {} }], stop: 'tool_use' }, 4392);
+  await a.post('/api/settings', { budget: 0.1 });
+  await a.post('/api/tasks', { brief: 'Вічне' });
+  const x = await a.until('failed');
+  assert.match(x.error, /ліміту витрат/); assert.ok(x.cost < 0.13);
+});
+
+test('демо не викликає ШІ, ключ не віддається, чужі запити відхиляються', async t => {
+  const a = await app(t, () => assert.fail('виклику не має бути'), 4393);
+  await a.post('/api/settings', { apiKey: 'sk-secret-123' });
+  assert.doesNotMatch(await (await fetch(`${a.url}/api/state`)).text(), /sk-secret/);
+  assert.equal((await a.post('/api/tasks', { brief: 'x' }, { origin: 'https://evil.example' })).status, 403);
+  await a.post('/api/tasks', { brief: 'Покажи', demo: true });
+  const q = await a.asked(); await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
+  const x = await a.until('approval');
+  assert.equal(a.api.calls.length, 0);
+  const f = await fetch(`${a.url}/files/${x.id}/${encodeURIComponent('демо-результат.md')}`);
+  assert.equal(f.status, 200); assert.match(f.headers.get('content-security-policy'), /^sandbox/);
+  assert.equal((await fetch(`${a.url}/files/${x.id}/..%2f..%2fsettings.json`)).status, 404);
+});
+
+test('символьне посилання не виводить за межі папки', async t => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-')); t.after(() => fs.rm(d, { recursive: true }));
+  await fs.symlink(os.homedir(), path.join(d, 'дім'));
+  await assert.rejects(safePath(d, 'дім/новий.txt'), /за межі/);
+});
+
+test('робота через вхід Claude: команда чекає на дозвіл', async t => {
+  const a = await app(t, () => assert.fail('API не має викликатися'), 4394, 'claude');
+  await a.post('/api/tasks', { brief: 'Команда', access: { commands: true } });
+  const q = await a.asked();
+  assert.equal(q.ask.kind, 'command'); assert.match(q.ask.detail, /echo привіт/);
+  await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
+  const x = await a.until('approval');
+  assert.equal(x.title, 'Через Claude');
+  assert.match(await (await fetch(`${a.url}/files/${x.id}/${encodeURIComponent('вивід.txt')}`)).text(), /привіт/);
+  assert.deepEqual(await fs.readdir(path.join(a.data, 'claude')), []);
+  assert.equal((await fetch(`${a.url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+});
+
+async function box(t, access = {}, reply = { allow: true }) {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-'))); t.after(() => fs.rm(base, { recursive: true, force: true }));
+  for (const d of ['data/task', 'мої', 'чужі']) await fs.mkdir(path.join(base, d), { recursive: true });
+  const asks = [], dataDir = path.join(base, 'data'), browser = createBrowser(dataDir);
+  t.after(() => browser.close());
+  const b = createToolbox({ dir: path.join(dataDir, 'task'), taskId: 'x', dataDir, backupDir: path.join(dataDir, 'backups'), browser, log() {}, signal: new AbortController().signal,
+    access: { folders: [path.join(base, 'мої')], browser: true, commands: true, sites: [], ...access }, ask: async q => { asks.push(q); return reply; } });
+  return { base, asks, dataDir, call: (n, i) => b.call('work', n, i) };
+}
+
+test('папки: межі, секрети, копії перед зміною', async t => {
+  const { base, call, dataDir } = await box(t);
+  const mine = path.join(base, 'мої', 'a.txt');
+  await fs.writeFile(mine, 'старе'); await fs.writeFile(path.join(base, 'мої', '.env'), 'k'); await fs.writeFile(path.join(base, 'чужі', 'b.txt'), 'x');
+  await fs.symlink(path.join(base, 'мої', '.env'), path.join(base, 'мої', 'ок.txt'));
+  await call('write_file', { path: mine, content: 'нове' });
+  assert.equal(await fs.readFile(mine, 'utf8'), 'нове');
+  const [copy] = await fs.readdir(path.join(dataDir, 'backups'));
+  assert.equal(await fs.readFile(path.join(dataDir, 'backups', copy), 'utf8'), 'старе');
+  await assert.rejects(call('read_file', { path: path.join(base, 'чужі', 'b.txt') }), /Немає доступу/);
+  await assert.rejects(call('read_file', { path: path.join(base, 'мої', '.env') }), /секретні/);
+  await assert.rejects(call('read_file', { path: path.join(base, 'мої', 'ок.txt') }), /секретні/);
+  await assert.rejects(checkFolder(path.parse(base).root, dataDir), /диск/);
+  await assert.rejects(checkFolder(dataDir, dataDir), /службові/);
+});
+
+test('відмова не запускає команду й не видаляє файл', async t => {
+  const { base, call } = await box(t, {}, { allow: false });
+  const f = path.join(base, 'мої', 'a.txt'); await fs.writeFile(f, 'x');
+  await assert.rejects(call('delete_file', { path: f }), /не дозволив/);
+  await assert.rejects(call('run_command', { command: `rm "${f}"`, cwd: '.', reason: '' }), /не дозволив/);
+  assert.equal(await fs.readFile(f, 'utf8'), 'x');
+  for (const u of ['http://localhost:4317', 'http://127.0.0.1', 'http://192.168.0.1', 'file:///etc/passwd', 'http://[::1]/']) assert.throws(() => checkUrl(u));
+});
