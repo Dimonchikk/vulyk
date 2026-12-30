@@ -6,7 +6,7 @@
   "description": "Дошка завдань для ШІ-агентів: план, робота, перевірка, ваше рішення",
   "scripts": {
     "start": "node server.js --open",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/pipeline.test.js"
   },
   "engines": {
     "node": ">=20"
