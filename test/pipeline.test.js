@@ -212,8 +212,8 @@ test('підключення Claude: встановлення, вхід, ска�
     const off = await until(x => x.connect.step === 'idle');
     assert.equal(off.connect.error, null); assert.equal(off.settings.claude.installed, true); assert.equal(off.settings.ready, false);
     await a.post('/api/claude', { connect: true }); await until(x => x.connect.link);
-    assert.equal((await a.post('/api/claude', { code: 'a b' })).status, 400);
-    await a.post('/api/claude', { code: 'good-code-123' });
+    assert.equal((await a.post('/api/claude', { code: 'лише-половина' })).status, 400);
+    await a.post('/api/claude', { code: 'good#code-123' });
     assert.equal((await until(x => x.connect.step === 'idle')).settings.ready, true);
   }
 });

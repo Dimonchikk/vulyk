@@ -7,7 +7,7 @@ const fs = require('fs'), path = require('path'), os = require('os'), a = proces
 const bin = path.join(home, '.local', 'bin'), key = path.join(home, 'in');
 if (a[0] === 'install') { fs.mkdirSync(bin, { recursive: true }); fs.copyFileSync(__filename, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
 else if (a[1] === 'status') process.exit(fs.existsSync(key) ? 0 : 1);
-else if (a[1] === 'login') { console.log('visit:\\nhttps://claude.ai/oauth/authorize?x=1\\n'); process.stdin.on('data', d => { if (String(d).trim() === 'good-code-123') { fs.writeFileSync(key, ''); process.exit(0); } process.exit(1); }); }
+else if (a[1] === 'login') { console.log('visit:\\nhttps://claude.ai/oauth/authorize?x=1\\n'); process.stdin.on('data', d => { if (String(d).trim() === 'good#code-123') { fs.writeFileSync(key, ''); process.exit(0); } process.exit(1); }); }
 `;
 export function fakeRelease({ broken = false } = {}) {
   const full = Buffer.from(PROGRAM), zst = zlib.zstdCompressSync?.(full), sum = b => createHash('sha256').update(b).digest('hex'), id = `${process.platform}-${process.arch}`;

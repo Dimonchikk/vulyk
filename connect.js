@@ -93,7 +93,7 @@ export function createConnector({ changed, done }) {
       await done().catch(() => {});
       set({ step: 'idle', link: null, error });
     },
-    code(text) { if (login && typeof text === 'string' && /^[\w#.~-]{8,2000}$/.test(text.trim())) login.stdin.write(`${text.trim()}\n`); else throw new Error('Вставте код повністю.'); },
+    code(text) { if (login && typeof text === 'string' && /^[\w.~-]{4,1500}#[\w.~-]{4,1500}$/.test(text.trim())) login.stdin.write(`${text.trim()}\n`); else throw new Error('Скопіюйте код повністю, разом зі знаком # посередині.'); },
     cancel() { stop?.abort(); },
   };
 }
