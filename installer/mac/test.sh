@@ -59,3 +59,20 @@ check 'the page reconnects' 'page'
 sleep 1; screencapture -x build/mac-again.png
 kill "$(pid)"
 check 'quits cleanly again' 'waitfor down && sleep 1 && [ "$(servers)" = 0 ]'
+
+# Кнопка «Оновити»: завантажує, замінює програму й відкриває знову
+node test/fake-release.mjs "$PWD/build/Vulyk-mac.dmg" 4318 & release=$!
+sleep 1; open --env VULYK_RELEASES=http://127.0.0.1:4318/ "$A"
+check 'starts before the update' 'waitfor up'
+update() { curl -fs -m 20 -X POST -H "origin: $U" -H 'content-type: application/json' -d "$1" "$U/api/update"; }
+check 'new version is noticed' '[ "$(update "{\"check\":true}" | jq -r .version)" = 99.0.0 ]'
+old=$(pid); was=$(stat -f %i "$A")
+check 'update starts inside the app' '[ "$(update "{}")" = "{}" ]'
+for _ in $(seq 90); do sleep 1; now=$(pid); [ -n "$now" ] && [ "$now" != "$old" ] && up && break; done
+state | jq -c .update; ls -d "${TMPDIR:-/tmp}"/vulyk-update-* 2>/dev/null
+check 'button replaces the app and opens it again' '[ -n "$(pid)" ] && [ "$(pid)" != "$old" ] && [ "$(stat -f %i "$A")" != "$was" ] && up'
+check 'updated app is intact' 'codesign --verify --strict --deep "$A" && [ "$(servers)" = 1 ]'
+check 'tasks survive the button update' '[ "$(state | jq ".tasks|length")" = 1 ]'
+kill $release; sleep 1; screencapture -x build/mac-updated.png
+kill "$(pid)"
+check 'quits after the update' 'waitfor down'

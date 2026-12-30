@@ -33,7 +33,7 @@ static class Program
             Application.EnableVisualStyles();
             StopServers(); // залишок, якщо минулого разу програму закрили аварійно
             Directory.CreateDirectory(Data);
-            try { StartServer(); }
+            try { StartServer(args.Length > 0 && args[0] == "--updated" ? "--updated" : "--open"); }
             catch (Exception e) { Fail(e.Message); return 1; }
             var menu = new ContextMenuStrip();
             menu.Items.Add("Відкрити Вулик", null, delegate { OpenWindow(); });
@@ -52,9 +52,9 @@ static class Program
         }
     }
 
-    static void StartServer()
+    static void StartServer(string mode)
     {
-        var info = new ProcessStartInfo(Node, "server.js --open")
+        var info = new ProcessStartInfo(Node, "server.js " + mode)
         {
             WorkingDirectory = Path.Combine(Root, "app"), UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8

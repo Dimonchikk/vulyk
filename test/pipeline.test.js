@@ -5,9 +5,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { safePath } from '../files.js';
 import { checkFolder, createToolbox } from '../toolbox.js';
+import { download, newer } from '../update.js';
 import { createBrowser, checkUrl } from '../browser.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -171,6 +174,25 @@ test('вибір папки: лише видимі папки, системні 
   const pick = async p => (await (await a.post('/api/folders', { path: p })).json()).folder;
   const one = here.dirs[0].path, two = here.dirs[1].path;
   assert.equal(await pick(one), one); assert.equal(await pick(two), two); assert.equal(await pick(`"${one}"`), one);
+});
+
+test('оновлення: нова версія видна, пошкоджений файл не проходить', async t => {
+  assert.ok(newer('0.1.10', '0.1.9')); assert.ok(newer('1.0.0', '0.9.9')); assert.ok(!newer('0.1.4', '0.1.4')); assert.ok(!newer('0.1.3', '0.1.4'));
+  const bytes = Buffer.alloc(300000, 7), sum = createHash('sha256').update(bytes).digest('hex');
+  let tag = 'v99.0.0';
+  const s = http.createServer((q, r) => q.url === '/file' ? r.end(bytes) : r.end(JSON.stringify({ tag_name: tag, assets: [] }))).listen(0, '127.0.0.1');
+  await once(s, 'listening'); t.after(() => s.close());
+  const at = `http://127.0.0.1:${s.address().port}`, asset = { browser_download_url: `${at}/file`, size: bytes.length, digest: `sha256:${sum}` };
+  const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-')), 'f'); let last;
+  await download(asset, file, p => { last = p; });
+  assert.equal(last, 100); assert.deepEqual(await fs.readFile(file), bytes);
+  await assert.rejects(download({ ...asset, digest: `sha256:${'0'.repeat(64)}` }, file), /пошкоджено/);
+  await assert.rejects(download({ ...asset, digest: null }, file), /контрольної суми/);
+  const a = await app(t, () => say(''), 4400, 'api', { VULYK_RELEASES: at });
+  const ask = async b => (await a.post('/api/update', b)).json();
+  assert.equal((await ask({ check: true })).version, '99.0.0');
+  assert.match((await ask({})).page, /releases/); // не встановлена копія лише веде на сторінку завантаження
+  tag = 'v0.0.1'; assert.equal((await ask({ check: true })).version, null);
 });
 
 test('команди: лапки, кілька команд, кирилиця, код завершення', async t => {

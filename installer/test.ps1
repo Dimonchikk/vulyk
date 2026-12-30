@@ -43,6 +43,26 @@ Start-Process "$app\Vulyk.exe"
 Check (Wait $true) 'starts after update'
 Check (@((Invoke-RestMethod http://127.0.0.1:4317/api/state).tasks).Count -eq 1) 'tasks survive the update'
 
+# Кнопка «Оновити»: завантажує, встановлює й відкриває програму знову
+Start-Process "$app\Vulyk.exe" '--quit' -Wait
+Check (Wait $false) 'quits'
+Copy-Item "$app\node\node.exe" "$env:TEMP\release-node.exe"
+$release = Start-Process "$env:TEMP\release-node.exe" "`"$PSScriptRoot\..\test\fake-release.mjs`" `"$setup`" 4318" -PassThru -WindowStyle Hidden
+$env:VULYK_RELEASES = 'http://127.0.0.1:4318/'
+Start-Process "$app\Vulyk.exe"
+Check (Wait $true) 'starts before the update'
+$post = { param($b) Invoke-RestMethod http://127.0.0.1:4317/api/update -Method Post -Headers $h -ContentType 'application/json' -Body $b }
+Check ((& $post '{"check":true}').version -eq '99.0.0') 'new version is noticed'
+$old = @(Get-Process node | Where-Object { $_.Path -eq "$app\node\node.exe" })[0].Id
+Check (-not (& $post '{}').page) 'update starts inside the program'
+$new = $old
+foreach ($i in 1..90) { Start-Sleep 1; $n = @(Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$app\node\node.exe" }); if ($n.Count -and ($n[0].Id -ne $old) -and (Up)) { $new = $n[0].Id; break } }
+if ($new -eq $old) { try { (Invoke-RestMethod http://127.0.0.1:4317/api/state).update | ConvertTo-Json } catch { "$_" }; Get-Process Vulyk* | Format-Table Id, Path }
+Check ($new -ne $old) 'button installs the update and the program opens again'
+Check (@((Invoke-RestMethod http://127.0.0.1:4317/api/state).tasks).Count -eq 1) 'tasks survive the button update'
+Check (@(Get-Process Vulyk).Count -eq 1) 'one program after the update'
+Stop-Process $release.Id
+
 Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
 foreach ($i in 1..20) { if (-not (Test-Path "$app\Vulyk.exe")) { break }; Start-Sleep 1 }
 Check (Wait $false) 'uninstall closes the program'

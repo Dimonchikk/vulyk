@@ -44,8 +44,15 @@ Name: "{userdesktop}\Вулик"; Filename: "{app}\Vulyk.exe"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\Vulyk.exe"; Description: "{cm:LaunchProgram,Вулик}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Vulyk.exe"; Parameters: "--updated"; Flags: nowait; Check: Updating
 
 [Code]
+// Кнопка «Оновити» запускає встановлювач із /VULYK=1: тоді програму треба відкрити знову.
+function Updating: Boolean;
+begin
+  Result := ExpandConstant('{param:VULYK|0}') = '1';
+end;
+
 procedure Quit;
 var Code: Integer;
 begin

@@ -351,8 +351,21 @@ form.onsubmit = async e => {
   if (await api('settings', { engine: form.engine.value, apiKey: form.apiKey.value, model: form.model.value, effort: form.effort.value, parallel: +form.parallel.value, maxReworks: +form.maxReworks.value, budget: +form.budget.value, webSearch: form.webSearch.checked })) { form.apiKey.value = ''; $('settings').close(); toast('Збережено'); }
 };
 
+// Оновлення: кнопка з’являється, коли на GitHub є новіша версія.
+let updateError = null;
+function renderUpdate() {
+  const u = state.update, b = $('update');
+  b.hidden = !u.version; b.disabled = u.status !== 'available';
+  b.textContent = u.status === 'loading' ? `Завантажую ${u.progress}%` : u.status === 'waiting' ? 'Чекаю на агентів' : u.status === 'installing' ? 'Оновлюю…' : `Оновити до ${u.version}`;
+  b.title = u.status === 'waiting' ? 'Оновлення завантажено. Встановлю, щойно агенти закінчать.' : 'Програма закриється на кілька секунд і відкриється знову. Завдання й налаштування збережуться.';
+  $('version').firstElementChild.textContent = `Версія ${state.version}.`;
+  if (u.error && u.error !== updateError) toast(u.error); updateError = u.error;
+}
+$('update').onclick = async () => { const r = await api('update', {}); if (r?.page) window.open(r.page, '_blank', 'noopener'); };
+$('update-check').onclick = async e => { e.target.disabled = true; const r = await api('update', { check: true }); e.target.disabled = false; if (r) toast(r.version ? `Є версія ${r.version}. Натисніть «Оновити» вгорі.` : 'У вас найновіша версія'); };
+
 // Людина увійшла в Claude в іншому вікні й повернулася: перевіряємо самі.
-let checkedAt = 0;
+let checkedAt = 0, seen = null;
 addEventListener('focus', () => {
   if (state.settings.ready !== false || state.settings.engine !== 'claude' || Date.now() - checkedAt < 5000) return;
   checkedAt = Date.now(); fetch('/api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
@@ -361,7 +374,8 @@ function connect() {
   const events = new EventSource('/api/events');
   events.onmessage = e => {
     state = JSON.parse(e.data);
-    $('offline').hidden = true;
+    if (seen && seen !== state.version) return location.reload(); seen = state.version; // після оновлення беремо нову сторінку
+    $('offline').hidden = true; renderUpdate();
     $('link').classList.toggle('on', state.settings.ready);
     $('link').lastElementChild.textContent = state.settings.ready ? 'Claude підключено' : 'Підключити Claude';
     $('link').setAttribute('aria-label', $('link').lastElementChild.textContent);
@@ -369,7 +383,7 @@ function connect() {
     if (openId) renderDrawer();
   };
   events.onerror = () => {
-    $('offline').hidden = false;
+    $('offline').hidden = false; $('offline').textContent = state.update?.status === 'installing' ? 'Оновлюю «Вулик». За кілька секунд сторінка під’єднається сама.' : 'Програму зупинено. Запустіть «Вулик» знову, і сторінка під’єднається сама.';
     $('link').classList.remove('on'); $('link').lastElementChild.textContent = 'Немає зв’язку'; $('link').setAttribute('aria-label', 'Немає зв’язку');
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000); // браузер здався: пробуємо самі
   };

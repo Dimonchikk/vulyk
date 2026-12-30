@@ -10,10 +10,12 @@ import { listFiles, safePath, writeFile } from './files.js';
 import { createBrowser } from './browser.js';
 import { checkFolder, createToolbox } from './toolbox.js';
 import { browse } from './folders.js';
+import { createUpdater } from './update.js';
 import { claudeStatus, handleMcp } from './claude.js';
 import { demoPart, overlap, projectText, reviewWave, splitEpic } from './epics.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const VERSION = JSON.parse(await fs.readFile(path.join(here, 'package.json'), 'utf8')).version;
 const DATA = process.env.VULYK_DATA || path.join(here, 'data');
 const PORT = Number(process.env.PORT) || 4317;
 const ORIGINS = [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`];
@@ -38,6 +40,7 @@ let claude = await claudeStatus();
 const answers = new Map();
 const running = new Map();
 const clients = new Set();
+const updater = createUpdater({ version: VERSION, busy: () => running.size > 0, changed: () => changed() });
 const dirOf = t => path.join(DATA, 'tasks', t.epic || t.id); // частини проєкту мають спільну папку
 const partsOf = e => db.tasks.filter(t => t.epic === e.id);
 
@@ -54,7 +57,7 @@ const ready = () => settings.engine === 'claude' ? claude.loggedIn : hasKey();
 const NOT_READY = 'Спершу підключіть Claude у налаштуваннях.';
 const state = () => {
   const { apiKey, ...rest } = settings;
-  return { tasks: db.tasks, epics: db.epics, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
+  return { version: VERSION, update: updater.info, tasks: db.tasks, epics: db.epics, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
 };
 let timer;
 function changed() {
@@ -302,6 +305,11 @@ async function route(req, res) {
     claude = await claudeStatus(); changed(); pump();
     return json(res, claude);
   }
+  if (area === 'update' && req.method === 'POST') {
+    const b = await body(req);
+    if (b.check !== true) return json(res, updater.install());
+    try { return json(res, await updater.check()); } catch { throw new HttpError(502, 'Не вдалося перевірити оновлення. Перевірте інтернет.'); }
+  }
   if (area === 'folders' && req.method === 'POST') {
     const b = await body(req);
     let full;
@@ -402,7 +410,9 @@ server.on('error', async e => {
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Вулик працює: ${ORIGINS[0]}\nЩоб закрити програму, закрийте це вікно.`);
   if (process.argv.includes('--open')) openApp();
-  pump();
+  // Після оновлення вікно зазвичай уже відкрите й під’єднається саме
+  if (process.argv.includes('--updated')) setTimeout(() => { if (!clients.size) openApp(); }, 9000);
+  updater.start(); pump();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const c of running.values()) c.abort(); await browser.close(); process.exit(0); });
