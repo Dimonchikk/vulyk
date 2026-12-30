@@ -49,7 +49,9 @@ Check (($s.connect.step -eq 'idle') -and $s.settings.claude.installed -and -not 
 Check ($s.settings.browserFound) 'browser for agents is found'
 # Встановлювач Claude Code відмовляє (замість папки .local лежить файл): «Вулик» працює з власною копією
 Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-Rename-Item "$env:USERPROFILE\.local" '.local-was'; New-Item -ItemType File "$env:USERPROFILE\.local" | Out-Null
+# Windows ще кілька секунд може тримати папку після зупинки Claude
+foreach ($i in 1..30) { try { Rename-Item "$env:USERPROFILE\.local" '.local-was' -ErrorAction Stop; break } catch { if ($i -eq 30) { throw }; Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 } }
+New-Item -ItemType File "$env:USERPROFILE\.local" | Out-Null
 Check (-not (& $claude '{}').installed) 'usual Claude Code is gone'
 & $claude '{"connect":true}' | Out-Null
 foreach ($i in 1..300) { Start-Sleep 1; $c = (Invoke-RestMethod http://127.0.0.1:4317/api/state).connect; if ($c.link -or $c.error) { break } }
