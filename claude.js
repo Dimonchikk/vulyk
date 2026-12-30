@@ -35,6 +35,10 @@ export async function claudeStatus() {
   return { installed: true, loggedIn };
 }
 
+const fits = (s, v) => s.type === 'array' ? Array.isArray(v) && v.every(x => fits(s.items, x))
+  : s.type === 'object' ? Boolean(v) && typeof v === 'object' && s.required.every(k => fits(s.properties[k], v[k]))
+  : s.type === 'integer' ? Number.isInteger(v) : typeof v === s.type;
+
 const sessions = new Map();
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
 const toMcp = r => typeof r === 'string' ? [{ type: 'text', text: r }] : r.map(b => b.type === 'image'
@@ -107,10 +111,7 @@ export async function runClaude({ task, settings, signal, system, prompt, role, 
     if (!schema) return result;
     const a = result.indexOf('{'), z = result.lastIndexOf('}');
     let v; try { v = JSON.parse(result.slice(a, z + 1)); } catch { throw new TaskError('Агент повернув пошкоджену відповідь. Натисніть «Продовжити».'); }
-    for (const k of schema.required) {
-      const t = schema.properties[k].type;
-      if (t === 'array' ? !Array.isArray(v[k]) || v[k].some(x => typeof x !== 'string') : typeof v[k] !== t) throw new TaskError('Агент повернув відповідь у неправильному форматі. Натисніть «Продовжити».');
-    }
+    if (!fits(schema, v)) throw new TaskError('Агент повернув відповідь у неправильному форматі. Натисніть «Продовжити».');
     return v;
   } finally {
     sessions.delete(token);

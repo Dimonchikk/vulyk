@@ -39,7 +39,7 @@ function fakeApi(script) {
   return new Promise(ok => srv.listen(0, '127.0.0.1', () => ok({ calls, url: `http://127.0.0.1:${srv.address().port}`, close: () => { srv.closeAllConnections(); srv.close(); } })));
 }
 const say = v => ({ blocks: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }], stop: 'end_turn' });
-const role = p => p.system.startsWith('Ти планувальник') ? 'plan' : p.system.startsWith('Ти виконавець') ? 'work' : 'review';
+const role = p => p.system.startsWith('Ти координатор') ? 'split' : p.system.startsWith('Ти архітектор') ? 'arch' : p.system.startsWith('Ти планувальник') ? 'plan' : p.system.startsWith('Ти виконавець') ? 'work' : 'review';
 
 async function app(t, script, port, engine = 'api', env = {}) {
   const api = await fakeApi(script);
@@ -154,4 +154,57 @@ test('відмова не запускає команду й не видаляє
   await assert.rejects(call('run_command', { command: `rm "${f}"`, cwd: '.', reason: '' }), /не дозволив/);
   assert.equal(await fs.readFile(f, 'utf8'), 'x');
   for (const u of ['http://localhost:4317', 'http://127.0.0.1', 'http://192.168.0.1', 'file:///etc/passwd', 'http://[::1]/']) assert.throws(() => checkUrl(u));
+});
+
+const state = async a => (await fetch(`${a.url}/api/state`)).json();
+const epicIs = async (a, status) => { for (let i = 0; i < 200; i++) { const s = await state(a); if (s.epics[0].status === status) return s; await sleep(50); } assert.fail(`проєкт не став ${status}: ${JSON.stringify((await state(a)).epics)}`); };
+
+test('великий проєкт: хвилі, чужі файли, архітектор, рішення замовника', async t => {
+  let arch = 0, denied = 0;
+  const part = (title, file, wave) => ({ title, task: `зроби ${title}`, criteria: ['є'], files: [file], wave });
+  const a = await app(t, p => {
+    const text = JSON.stringify(p.messages[0]), last = p.messages.at(-1).content;
+    if (role(p) === 'split') return say({ title: 'Проєкт', parts: [part('кінець', 'c.md', 5), part('перша', 'a.md', 2), part('друга', './b/*', 2)] });
+    if (role(p) === 'arch') return say(++arch === 1 ? { passed: false, summary: 'ні', issues: [{ part: 1, text: 'узгодь назви' }] } : { passed: true, summary: 'так', issues: [] });
+    if (role(p) === 'work') {
+      const mine = text.match(/Твоя частина: (\d)/)[1], file = { 1: 'a.md', 2: 'b/x.md', 3: 'c.md' }[mine];
+      if (p.messages.length === 1) return { blocks: [{ type: 'tool_use', id: 'w1', name: 'write_file', input: { path: file, content: mine } }, { type: 'tool_use', id: 'w2', name: 'write_file', input: { path: mine === '1' ? 'b/x.md' : 'a.md', content: 'зіпсовано' } }], stop: 'tool_use' };
+      if (last[1].is_error && /іншій частині/.test(last[1].content)) denied++;
+      return say('Зроблено');
+    }
+    return say({ passed: true, summary: 'так', issues: [] });
+  }, 4395);
+  const { id } = await (await a.post('/api/tasks', { brief: 'Великий', epic: true })).json();
+  let s = await epicIs(a, 'check');
+  assert.deepEqual(s.epics[0].parts.map(p => [p.title, p.wave, p.files]), [['перша', 1, ['a.md']], ['друга', 1, ['b']], ['кінець', 2, ['c.md']]]);
+  assert.equal(s.tasks.length, 0);
+  await a.post(`/api/epics/${id}/start`);
+  s = await epicIs(a, 'accept');
+  assert.deepEqual(s.tasks.map(t => t.status), ['checked', 'checked', 'later']);
+  assert.equal(arch, 2); assert.equal(denied, 3);
+  assert.equal(a.api.calls.filter(c => role(c.params) === 'work' && /узгодь назви/.test(JSON.stringify(c.params.messages[0]))).length, 2);
+  assert.equal((await fetch(`${a.url}/api/tasks/${s.tasks[0].id}`, { method: 'DELETE', headers: { origin: a.url } })).status, 409);
+  await a.post(`/api/epics/${id}/accept`);
+  s = await epicIs(a, 'accept');
+  assert.equal(s.epics[0].wave, 2); assert.deepEqual(s.tasks.map(t => t.status), ['done', 'done', 'checked']);
+  await a.post(`/api/epics/${id}/accept`); await epicIs(a, 'done');
+  const files = await (await fetch(`${a.url}/api/epics/${id}/files`)).json();
+  assert.deepEqual(files.map(f => f.path), ['a.md', 'b/x.md', 'c.md']);
+  assert.equal(await (await fetch(`${a.url}/files/${id}/a.md`)).text(), '1');
+});
+
+test('великий проєкт: автоматичні хвилі, зупинка й продовження', async t => {
+  const a = await app(t, () => assert.fail('виклику не має бути'), 4396);
+  const { id } = await (await a.post('/api/tasks', { brief: 'Сайт', epic: true, demo: true, auto: true })).json();
+  await epicIs(a, 'check'); await a.post(`/api/epics/${id}/start`);
+  assert.equal((await a.post(`/api/epics/${id}/stop`)).status, 200);
+  assert.ok((await state(a)).tasks.filter(x => x.wave === 1).every(x => x.status === 'failed'));
+  for (let i = 0; i < 40 && (await a.post(`/api/epics/${id}/resume`)).status !== 200; i++) await sleep(50);
+  for (let i = 0; i < 300; i++) {
+    const s = await state(a), q = s.tasks.find(x => x.ask);
+    if (q) await a.post(`/api/tasks/${q.id}/answer`, { id: q.ask.id, allow: true });
+    if (s.epics[0].status === 'accept') { assert.equal(s.epics[0].wave, 3); assert.equal(a.api.calls.length, 0); return; }
+    await sleep(40);
+  }
+  assert.fail(JSON.stringify((await state(a)).epics));
 });

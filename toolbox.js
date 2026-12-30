@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { listFiles, safePath, readForAgent, writeFile, replaceInFile } from './files.js';
 import { checkUrl, snapshot } from './browser.js';
+import { covers } from './epics.js';
 
 const SECRET = /(^|[\\/])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.claude|\.anthropic|\.config|\.netrc|\.npmrc|\.git-credentials|Keychains|AppData|Application Support|Cookies|Login Data|\.env[^\\/]*|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|kdbx|p12|pfx))([\\/]|$)/i;
 
@@ -41,7 +42,7 @@ export async function checkFolder(raw, dataDir) {
   return full;
 }
 
-export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser, ask, log, signal }) {
+export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser, ask, log, signal, owned = null }) {
   const sites = access.sites;
   const defs = {
     read: READ,
@@ -61,6 +62,12 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
       return { root, full, own: false };
     }
     throw new Error('Немає доступу до цієї папки. Замовник може дозволити її під час створення завдання.');
+  }
+  // У великому проєкті кожен агент змінює лише файли своєї частини.
+  async function target(p) {
+    const l = await locate(p);
+    if (owned && !covers(owned, l.own ? path.relative(await fs.realpath(dir), l.full) : l.full)) throw new Error(`Цей файл належить іншій частині проєкту. Ти можеш змінювати лише: ${owned.join(', ')}. Якщо без цієї зміни не обійтися, опиши її у звіті.`);
+    return l;
   }
   async function backup(full) {
     let st; try { st = await fs.stat(full); } catch { return; }
@@ -122,17 +129,17 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
       return items.slice(0, 1000).map(i => i.name + (i.isDirectory() ? '/' : '')).join('\n') + (items.length > 1000 ? `\n[ще ${items.length - 1000}]` : '') || 'Папка порожня.';
     },
     async read_file({ path: p, offset }) { const { root, full } = await locate(p); log(`Читає ${path.basename(full)}`); return readForAgent(root, full, Number.isInteger(offset) && offset > 0 ? offset : 0); },
-    async write_file({ path: p, content }) { const l = await locate(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); return 'Збережено.'; },
-    async replace_in_file({ path: p, old_text, new_text }) { const l = await locate(p); if (!l.own) await backup(l.full); await replaceInFile(l.root, l.full, old_text, new_text); log(`Редагує ${path.basename(l.full)}`); return 'Замінено.'; },
+    async write_file({ path: p, content }) { const l = await target(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); return 'Збережено.'; },
+    async replace_in_file({ path: p, old_text, new_text }) { const l = await target(p); if (!l.own) await backup(l.full); await replaceInFile(l.root, l.full, old_text, new_text); log(`Редагує ${path.basename(l.full)}`); return 'Замінено.'; },
     async move_file({ from, to }) {
-      const a = await locate(from), b = await locate(to);
+      const a = await target(from), b = await target(to);
       if (!(await fs.stat(a.full)).isFile()) throw new Error('Переміщувати можна лише окремі файли.');
       if (await fs.stat(b.full).catch(() => null)) throw new Error('Файл із такою назвою вже є.');
       await fs.mkdir(path.dirname(b.full), { recursive: true });
       await fs.copyFile(a.full, b.full, fs.constants.COPYFILE_EXCL); await fs.unlink(a.full);
       log(`Переміщує ${path.basename(a.full)}`); return 'Переміщено.';
     },
-    async delete_file({ path: p }) { const l = await locate(p); await allow('delete', 'Видалити файл?', l.full, true); await backup(l.full); await fs.unlink(l.full); log(`Видаляє ${path.basename(l.full)}`); return 'Видалено, копію збережено.'; },
+    async delete_file({ path: p }) { const l = await target(p); await allow('delete', 'Видалити файл?', l.full, true); await backup(l.full); await fs.unlink(l.full); log(`Видаляє ${path.basename(l.full)}`); return 'Видалено, копію збережено.'; },
     async run_command({ command: c, cwd, reason }) { const { full } = await locate(cwd); await allow('command', reason || 'Запустити команду?', `${c}\n\nПапка: ${full}`, false); log(`Запускає: ${c}`); return command(c, full); },
     async browser_open({ url }) { const u = await site(url); log(`Відкриває ${u.hostname}`); const page = await browser.page(taskId); await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 30000 }); return view(page); },
     async browser_read() { const page = browser.current(taskId); if (!page) throw new Error('Сторінку ще не відкрито.'); return view(page); },

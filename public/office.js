@@ -13,7 +13,7 @@ const ROOMS = [
   room('review', 'Перевірка', 2, 1, ['#a7a3c9', '#9a96be', 'tile'], { shirt: '#6a55b8', shade: '#4d3b93' }),
 ];
 const BY = Object.fromEntries(ROOMS.map(r => [r.id, r]));
-const AT = { queued: 'queue', planning: 'plan', working: 'work', reviewing: 'review', approval: 'you', failed: 'you', done: 'done' };
+const AT = { later: 'queue', checked: 'review', queued: 'queue', planning: 'plan', working: 'work', reviewing: 'review', approval: 'you', failed: 'you', done: 'done' };
 
 const FRONT = ['...KKKKKK...', '..KHHHHHHK..', '.KHHHHHHHHK.', '.KHHSSSSHHK.', '.KHSSSSSSHK.', '.KSSESSESSK.', '.KSSESSESSK.', '..KSSSSSSK..', '..KKTTTTKK..', '.KTTTTTTTTK.', '.KTTTTTTTTK.', '.KSTTTTTTSK.', '..KttttttK..', '..KPPPPPPK..'];
 const BACK = ['...KKKKKK...', '..KHHHHHHK..', '.KHHHHHHHHK.', '.KHHHHHHHHK.', '.KHHHHHHHHK.', '.KHHHHHHHHK.', '.KSHHHHHHSK.', '..KHHHHHHK..', '..KKTTTTKK..', '.KTTTTTTTTK.', '.KTTTTTTTTK.', '.KSTTTTTTSK.', '..KttttttK..', '..KPPPPPPK..'];
@@ -93,6 +93,7 @@ export function createOffice({ canvas, labels, folders, onOpen }) {
   }
 
   function update(list, parallel) {
+    parallel = Math.min(4, parallel); // у кімнаті чотири столи
     const ids = new Set(list.map(t => t.id));
     for (const [id, r] of recs) if (!ids.has(id)) { r.node.remove(); recs.delete(id); if (r.carrier) { r.carrier.job = null; home(r.carrier); } }
     const recent = new Set(list.filter(t => t.status === 'done').slice(-8).map(t => t.id));

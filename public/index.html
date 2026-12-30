@@ -12,7 +12,7 @@
 <header>
   <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><h1>Вулик</h1></div>
   <div class="switch" role="group" aria-label="Вигляд">
-    <button id="to-board" aria-pressed="true">Дошка</button><button id="to-office" aria-pressed="false">Офіс</button>
+    <button id="to-board" aria-pressed="true">Дошка</button><button id="to-map" aria-pressed="false">Карта</button><button id="to-office" aria-pressed="false">Офіс</button>
   </div>
   <div class="tools">
     <button id="link" class="quiet"><i></i><span></span></button>
@@ -36,6 +36,7 @@
           <span id="folders" hidden></span></span>
         <button type="button" id="use-browser" class="chip" aria-pressed="false" title="Агент відкриватиме сайти в окремому вікні. Про кожен новий сайт спершу запитає.">Браузер</button>
         <button type="button" id="use-commands" class="chip" aria-pressed="false" title="Агент зможе запускати програми. Про кожну команду спершу запитає.">Команди</button>
+        <button type="button" id="use-epic" class="chip" aria-pressed="false" title="Координатор розділить роботу на частини, і кілька агентів працюватимуть одночасно.">Великий проєкт</button>
         <span class="grow"></span>
         <button id="demo" type="button" class="link">Показати демо</button>
         <button class="primary">Доручити</button>
@@ -44,6 +45,14 @@
     <p id="given" class="hint"></p>
   </form>
   <section id="board" aria-label="Дошка завдань"></section>
+  <section id="map" aria-label="Карта агентів" hidden>
+    <div class="mapview">
+      <canvas aria-hidden="true"></canvas>
+      <div class="world"><span class="core"><b>Координатор</b><span></span></span></div>
+      <div class="zoom"><button class="quiet" aria-label="Зменшити">−</button><button class="quiet" aria-label="Збільшити">+</button><button class="quiet">Показати все</button></div>
+    </div>
+    <div id="journal"><h2>Журнал</h2><ul class="log"></ul></div>
+  </section>
   <section id="office" aria-label="Офіс агентів" hidden>
     <div id="stage"><canvas id="canvas" width="480" height="302" aria-hidden="true"></canvas><div id="labels"></div><div id="folders-map"></div></div>
   </section>
@@ -69,7 +78,7 @@
       <div class="pair">
         <label>Модель<select name="model"></select></label>
         <label>Ретельність<select name="effort"><option value="low">Швидко</option><option value="medium">Звичайно</option><option value="high">Ретельно</option></select></label>
-        <label>Завдань одночасно<input name="parallel" type="number" min="1" max="4" required></label>
+        <label>Агентів одночасно<input name="parallel" type="number" min="1" max="8" required></label>
         <label>Доопрацювань після перевірки<input name="maxReworks" type="number" min="0" max="5" required></label>
       </div>
       <label class="check"><input name="webSearch" type="checkbox">Дозволити пошук в інтернеті</label>

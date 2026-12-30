@@ -10,6 +10,7 @@ import { listFiles, safePath, writeFile } from './files.js';
 import { createBrowser } from './browser.js';
 import { checkFolder, createToolbox } from './toolbox.js';
 import { claudeStatus, handleMcp } from './claude.js';
+import { demoPart, overlap, projectText, reviewWave, splitEpic } from './epics.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.VULYK_DATA || path.join(here, 'data');
@@ -18,7 +19,7 @@ const ORIGINS = [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`];
 const HOSTS = ORIGINS.map(o => o.slice(7));
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf' };
 const ACTIVE = ['planning', 'working', 'reviewing'];
-const DEFAULTS = { engine: 'claude', folders: [], apiKey: '', model: 'claude-opus-5-6', effort: 'medium', parallel: 2, maxReworks: 2, budget: 3, webSearch: true };
+const DEFAULTS = { engine: 'claude', folders: [], apiKey: '', model: 'claude-opus-5-6', effort: 'medium', parallel: 3, maxReworks: 2, budget: 3, webSearch: true };
 
 await fs.mkdir(path.join(DATA, 'tasks'), { recursive: true });
 const load = async (name, fallback) => {
@@ -26,16 +27,18 @@ const load = async (name, fallback) => {
   catch (e) { if (e.code === 'ENOENT') return fallback; throw new Error(`Не вдалося прочитати ${name}: ${e.message}`); }
 };
 const db = await load('tasks.json', { next: 1, tasks: [] });
+db.epics ??= [];
 const settings = { ...DEFAULTS, ...await load('settings.json', {}) };
 for (const t of db.tasks) { t.ask = null; t.access ??= { folders: [], browser: false, commands: false, sites: [], always: [] }; }
-for (const t of db.tasks) if (ACTIVE.includes(t.status)) Object.assign(t, { status: 'failed', error: 'Програму було закрито під час роботи. Натисніть «Продовжити».' });
+for (const t of [...db.tasks, ...db.epics]) if (ACTIVE.includes(t.status)) Object.assign(t, { status: 'failed', error: 'Програму було закрито під час роботи. Натисніть «Продовжити».' });
 
 const browser = createBrowser(DATA);
 let claude = await claudeStatus();
 const answers = new Map();
 const running = new Map();
 const clients = new Set();
-const dirOf = t => path.join(DATA, 'tasks', t.id);
+const dirOf = t => path.join(DATA, 'tasks', t.epic || t.id); // частини проєкту мають спільну папку
+const partsOf = e => db.tasks.filter(t => t.epic === e.id);
 
 async function save(name, value) {
   const file = path.join(DATA, name), tmp = `${file}.tmp`;
@@ -50,7 +53,7 @@ const ready = () => settings.engine === 'claude' ? claude.loggedIn : hasKey();
 const NOT_READY = 'Спершу підключіть Claude у налаштуваннях.';
 const state = () => {
   const { apiKey, ...rest } = settings;
-  return { tasks: db.tasks, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
+  return { tasks: db.tasks, epics: db.epics, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
 };
 let timer;
 function changed() {
@@ -73,17 +76,67 @@ function explain(e) {
 }
 
 function pump() {
+  const begin = (item, run) => {
+    const ctl = new AbortController();
+    running.set(item.id, ctl);
+    run(item, ctl.signal).finally(() => { running.delete(item.id); changed(); pump(); });
+  };
+  for (const e of db.epics) {
+    if (running.size >= settings.parallel) return;
+    if (running.has(e.id)) continue;
+    const now = partsOf(e).filter(t => t.wave <= e.wave);
+    if (e.status === 'queued') begin(e, split);
+    else if (e.status === 'running' && now.length && now.every(t => ['checked', 'done'].includes(t.status))) begin(e, gate);
+  }
   for (const task of db.tasks) {
     if (running.size >= settings.parallel) return;
     if (task.status !== 'queued' || running.has(task.id)) continue;
-    const ctl = new AbortController();
-    running.set(task.id, ctl);
-    work(task, ctl.signal).finally(() => { running.delete(task.id); changed(); pump(); });
+    if (task.epic && db.tasks.some(t => t.epic === task.epic && running.has(t.id) && overlap(t.files, task.files))) continue;
+    begin(task, work);
   }
 }
-async function work(task, signal) {
+// Хвилі великого проєкту
+async function split(epic, signal) {
+  const job = prepare(epic, signal);
+  job.update({ status: 'planning', error: null });
+  await finish(job, async () => {
+    const { title, parts } = await splitEpic(job);
+    job.update({ title, parts, comment: '', waves: Math.max(...parts.map(p => p.wave)), status: 'check' });
+    job.log('lead', `План готовий: частин ${parts.length}, хвиль ${epic.waves}`);
+  });
+}
+function openWave(epic, wave) {
+  Object.assign(epic, { wave, fixes: 0, review: null, status: 'running' });
+  for (const t of partsOf(epic)) if (t.wave === wave && t.status === 'later') t.status = 'queued';
+  epic.log.push({ at: Date.now(), who: 'lead', text: `Починає хвилю ${wave}` });
+}
+function acceptWave(epic, who) {
+  for (const t of partsOf(epic)) if (t.wave <= epic.wave && t.status === 'checked') { t.status = 'done'; browser.done(t.id); }
+  epic.log.push({ at: Date.now(), who, text: epic.wave < epic.waves ? `Прийнято хвилю ${epic.wave}` : 'Прийнято проєкт' });
+  if (epic.wave < epic.waves) openWave(epic, epic.wave + 1); else epic.status = 'done';
+}
+async function gate(epic, signal) {
+  const job = prepare(epic, signal);
+  job.update({ status: 'reviewing', error: null });
+  await finish(job, async () => {
+    const review = await reviewWave(job, partsOf(epic)), byUser = Boolean(epic.comment);
+    signal.throwIfAborted();
+    job.log('arch', review.passed ? `Хвиля ${epic.wave}: зауважень немає` : `Хвиля ${epic.wave}: зауважень ${review.issues.length}`);
+    Object.assign(epic, { review, comment: '' });
+    if (!review.passed && (byUser || epic.fixes < settings.maxReworks)) {
+      if (!byUser) epic.fixes++;
+      for (const t of partsOf(epic)) {
+        const issues = review.issues.filter(i => i.part === t.part).map(i => i.text);
+        if (issues.length) Object.assign(t, { status: 'queued', review: { passed: false, summary: review.summary, issues } });
+      }
+      epic.status = 'running';
+    } else if (review.passed && epic.auto && epic.wave < epic.waves) acceptWave(epic, 'lead');
+    else epic.status = 'accept'; // останнє слово завжди за замовником
+  });
+}
+function prepare(task, signal) {
   const update = patch => { if (!signal.aborted) { Object.assign(task, patch); changed(); } };
-  const log = (who, text) => { task.log.push({ at: Date.now(), who, text: String(text).slice(0, 300) }); task.log = task.log.slice(-200); changed(); };
+  const log = (who, text) => { if (signal.aborted) return; task.log.push({ at: Date.now(), who, text: String(text).slice(0, 300) }); task.log = task.log.slice(-200); changed(); };
   let line = Promise.resolve();
   const ask = q => (line = line.catch(() => {}).then(() => {
     signal.throwIfAborted();
@@ -102,15 +155,23 @@ async function work(task, signal) {
   }));
   const dir = dirOf(task);
   const access = { ...task.access, folders: task.access.folders.filter(f => settings.folders.includes(f)) };
-  const makeBox = say => createToolbox({ dir, taskId: task.id, access, dataDir: DATA, backupDir: path.join(DATA, 'backups', task.id), browser, ask, log: say, signal });
-  const job = { task, dir, makeBox, ask, settings: { ...settings }, signal, log, update, port: PORT, dataDir: DATA };
+  const makeBox = say => createToolbox({ dir, taskId: task.id, access, dataDir: DATA, backupDir: path.join(DATA, 'backups', task.id), browser, ask, log: say, signal, owned: task.epic ? task.files : null });
+  const client = !task.demo && settings.engine === 'api' && hasKey() ? new Anthropic({ apiKey: settings.apiKey || process.env.ANTHROPIC_API_KEY }) : null;
+  update({ model: task.demo ? null : settings.model });
+  return { task, dir, makeBox, ask, client, settings: { ...settings }, signal, log, update, port: PORT, dataDir: DATA };
+}
+async function work(task, signal) {
+  const job = prepare(task, signal), epic = task.epic && db.epics.find(e => e.id === task.epic);
+  await finish(job, async () => {
+    if (task.demo) await (epic ? demoPart(job) : runDemo(job));
+    else await runTask({ ...job, project: epic ? projectText(epic, partsOf(epic), task) : '' });
+    job.update({ status: epic && task.review?.passed ? 'checked' : 'approval' });
+  });
+}
+async function finish({ task, signal, update, log }, run) {
   try {
-    if (task.demo) await runDemo(job);
-    else {
-      if (!ready()) throw new TaskError(NOT_READY);
-      await runTask({ ...job, client: settings.engine === 'api' ? new Anthropic({ apiKey: settings.apiKey || process.env.ANTHROPIC_API_KEY }) : null });
-    }
-    update({ status: 'approval' });
+    if (!task.demo && !ready()) throw new TaskError(NOT_READY);
+    await run();
   } catch (e) {
     if (!signal.aborted) { update({ status: 'failed', error: explain(e) }); log('system', task.error); }
   }
@@ -136,8 +197,9 @@ function launch(cmd, args) { const p = spawn(cmd, args, { detached: true, stdio:
 const openPath = target => launch(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [target]);
 
 const actions = {
-  approve(t) { if (t.status !== 'approval') throw new HttpError(409, 'Завдання ще не чекає на рішення.'); t.status = 'done'; browser.done(t.id); },
+  approve(t) { if (t.status !== 'approval') throw new HttpError(409, 'Завдання ще не чекає на рішення.'); t.status = t.epic ? 'checked' : 'done'; if (!t.epic) browser.done(t.id); },
   return(t, b) {
+    if (t.epic && t.status !== 'approval') throw new HttpError(409, 'Цю частину вже перевірено. Напишіть зауваження до всього проєкту.');
     if (!['approval', 'done'].includes(t.status)) throw new HttpError(409, 'Завдання ще в роботі.');
     const text = String(b.comment || '').trim();
     if (!text) throw new HttpError(400, 'Напишіть, що змінити.');
@@ -162,6 +224,47 @@ const actions = {
   },
 };
 
+const epicActions = {
+  start(e) {
+    if (e.status !== 'check') throw new HttpError(409, 'План ще не готовий.');
+    e.parts.forEach((p, i) => db.tasks.push({ id: randomUUID(), num: `${e.num}.${i + 1}`, epic: e.id, part: i + 1, wave: p.wave, files: p.files, title: p.title, brief: p.task, status: 'later', round: 0,
+      plan: { title: p.title, steps: [p.task], criteria: p.criteria, assumptions: [] }, review: null, report: '', feedback: [], log: [], cost: 0, error: null, ask: null,
+      access: { ...e.access, sites: [], always: [] }, engine: e.engine, demo: e.demo, createdAt: Date.now() }));
+    e.log.push({ at: Date.now(), who: 'you', text: 'Затверджено план' });
+    openWave(e, 1);
+  },
+  accept(e) { if (e.status !== 'accept') throw new HttpError(409, 'Хвиля ще не готова.'); acceptWave(e, 'you'); },
+  return(e, b) {
+    if (!['check', 'accept', 'done'].includes(e.status)) throw new HttpError(409, 'Проєкт ще в роботі.');
+    const text = String(b.comment || '').trim();
+    if (!text) throw new HttpError(400, 'Напишіть, що змінити.');
+    e.log.push({ at: Date.now(), who: 'you', text: `Зауваження: ${text.slice(0, 200)}` });
+    Object.assign(e, { comment: text.slice(0, 20000), fixes: 0, status: e.status === 'check' ? 'queued' : 'running' });
+  },
+  auto(e, b) { e.auto = b.on === true; },
+  stop(e) {
+    if (['done', 'failed'].includes(e.status)) throw new HttpError(409, 'Проєкт не виконується.');
+    running.get(e.id)?.abort();
+    for (const t of partsOf(e)) if (t.status === 'queued' || running.has(t.id)) actions.stop(t);
+    Object.assign(e, { status: 'failed', error: 'Зупинено вами.' });
+  },
+  resume(e) {
+    const parts = partsOf(e), stopped = parts.filter(t => t.status === 'failed');
+    if (e.status !== 'failed' && !stopped.length) throw new HttpError(409, 'Проєкт не зупинено.');
+    if (running.has(e.id) || stopped.some(t => running.has(t.id))) throw new HttpError(409, 'Агент ще завершує роботу. Спробуйте за мить.');
+    for (const t of stopped) Object.assign(t, { status: 'queued', error: null });
+    if (e.status === 'failed') Object.assign(e, { error: null, status: parts.length ? 'running' : 'queued' });
+  },
+  open(e) { openPath(dirOf(e)); },
+};
+async function saveAttached(t, files) {
+  await fs.mkdir(dirOf(t), { recursive: true });
+  for (const f of Array.isArray(files) ? files.slice(0, 20) : []) {
+    const name = path.basename(String(f.name).replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_');
+    if (name && !/^\.+$/.test(name)) await writeFile(dirOf(t), `матеріали/${name}`, Buffer.from(String(f.data), 'base64'));
+  }
+}
+
 async function route(req, res) {
   if (!HOSTS.includes(req.headers.host)) throw new HttpError(403, 'Доступ лише з цього комп’ютера.');
   const { pathname } = new URL(req.url, ORIGINS[0]);
@@ -172,7 +275,7 @@ async function route(req, res) {
   const find = id => db.tasks.find(t => t.id === id) || (() => { throw new HttpError(404, 'Завдання не знайдено.'); })();
 
   if (parts[0] === 'files' && !mutating) {
-    const t = find(parts[1]);
+    const t = db.epics.find(e => e.id === parts[1]) || find(parts[1]);
     let file;
     try { file = await safePath(dirOf(t), parts.slice(2).join('/')); } catch { throw new HttpError(404, 'Файл не знайдено.'); }
     // Створені агентом сторінки ізольовані: вони не мають доступу до програми.
@@ -181,7 +284,7 @@ async function route(req, res) {
   if (parts[0] !== 'api') {
     if (mutating) throw new HttpError(405, 'Не підтримується.');
     const name = pathname === '/' ? 'index.html' : parts.join('/');
-    if (!['index.html', 'app.js', 'office.js', 'theme.js', 'style.css', 'icon.svg'].includes(name)) throw new HttpError(404, 'Не знайдено.');
+    if (!['index.html', 'app.js', 'office.js', 'map.js', 'theme.js', 'style.css', 'icon.svg'].includes(name)) throw new HttpError(404, 'Не знайдено.');
     return sendFile(res, path.join(here, 'public', name), { 'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" });
   }
   const [, area, id, action] = parts;
@@ -218,13 +321,30 @@ async function route(req, res) {
     if (b.removeKey === true) settings.apiKey = '';
     if (Object.hasOwn(MODELS, b.model)) settings.model = b.model;
     if (['low', 'medium', 'high'].includes(b.effort)) settings.effort = b.effort;
-    settings.parallel = int(b.parallel, 1, 4, settings.parallel);
+    settings.parallel = int(b.parallel, 1, 8, settings.parallel);
     settings.maxReworks = int(b.maxReworks, 0, 5, settings.maxReworks);
     if (typeof b.budget === 'number' && b.budget >= 0.1 && b.budget <= 100) settings.budget = b.budget;
     if (typeof b.webSearch === 'boolean') settings.webSearch = b.webSearch;
     await persist('settings.json', settings);
     changed(); pump();
     return json(res, { ok: true });
+  }
+  if (area === 'epics' && id) {
+    const e = db.epics.find(e => e.id === id);
+    if (!e) throw new HttpError(404, 'Проєкт не знайдено.');
+    if (action === 'files' && !mutating) return json(res, await listFiles(dirOf(e)));
+    if (!action && req.method === 'DELETE') {
+      const all = partsOf(e);
+      if ([e, ...all].some(t => running.has(t.id))) throw new HttpError(409, 'Спершу зупиніть проєкт.');
+      for (const t of all) browser.done(t.id);
+      await fs.rm(dirOf(e), { recursive: true, force: true });
+      db.tasks = db.tasks.filter(t => t.epic !== e.id); db.epics.splice(db.epics.indexOf(e), 1); changed();
+      return json(res, { ok: true });
+    }
+    if (req.method === 'POST' && Object.hasOwn(epicActions, action)) {
+      epicActions[action](e, await body(req)); changed(); pump();
+      return json(res, { ok: true });
+    }
   }
   if (area === 'tasks') {
     if (!id && req.method === 'POST') {
@@ -235,18 +355,16 @@ async function route(req, res) {
       if (!b.demo && !ready()) throw new HttpError(400, NOT_READY);
       const want = b.access || {};
       const access = { folders: settings.folders.filter(f => Array.isArray(want.folders) && want.folders.includes(f)), browser: want.browser === true, commands: want.commands === true, sites: [], always: [] };
-      const t = { id: randomUUID(), num: db.next++, title: brief.split('\n')[0].slice(0, 80), brief, status: 'queued', round: 0, plan: null, review: null, report: '', feedback: [], log: [], cost: 0, error: null, ask: null, access, engine: settings.engine, demo: b.demo === true, createdAt: Date.now() };
-      await fs.mkdir(dirOf(t), { recursive: true });
-      for (const f of Array.isArray(b.files) ? b.files.slice(0, 20) : []) {
-        const name = path.basename(String(f.name).replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_');
-        if (name && !/^\.+$/.test(name)) await writeFile(dirOf(t), `матеріали/${name}`, Buffer.from(String(f.data), 'base64'));
-      }
-      db.tasks.push(t); changed(); pump();
+      const common = { id: randomUUID(), num: db.next++, title: brief.split('\n')[0].slice(0, 80), brief, status: 'queued', review: null, log: [], cost: 0, error: null, ask: null, access, engine: settings.engine, demo: b.demo === true, createdAt: Date.now() };
+      const t = b.epic === true ? { ...common, parts: [], wave: 0, waves: 0, fixes: 0, comment: '', auto: b.auto === true } : { ...common, round: 0, plan: null, report: '', feedback: [] };
+      await saveAttached(t, b.files);
+      (b.epic === true ? db.epics : db.tasks).push(t); changed(); pump();
       return json(res, { id: t.id }, 201);
     }
     const t = find(id);
     if (action === 'files' && !mutating) return json(res, await listFiles(dirOf(t)));
     if (!action && req.method === 'DELETE') {
+      if (t.epic) throw new HttpError(409, 'Це частина проєкту. Видалити можна лише весь проєкт.');
       if (running.has(t.id)) throw new HttpError(409, 'Спершу зупиніть завдання.');
       browser.done(t.id);
       await fs.rm(dirOf(t), { recursive: true, force: true });
