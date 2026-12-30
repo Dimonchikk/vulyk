@@ -4,10 +4,10 @@ import { createMap } from '/map.js';
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k != null && k !== false)); return n; };
 const COLUMNS = [
-  { name: 'Черга', of: ['queued', 'later'], empty: 'Нові завдання чекають тут, поки звільниться агент.' },
-  { name: 'В роботі', of: ['planning', 'working', 'reviewing', 'running', 'checked'], empty: 'Один агент складає план, другий робить, третій перевіряє.' },
-  { name: 'Потрібні ви', of: ['approval', 'failed', 'check', 'accept'], cls: 'yours', empty: 'Ви дивитеся результат: прийняти чи повернути із зауваженням.' },
-  { name: 'Готово', of: ['done'], empty: 'Прийняті роботи. Відкрийте картку, щоб узяти файли.' },
+  { name: 'Черга', of: ['queued', 'later'], cls: 'queue', icon: 'clock', cells: 1, title: 'Черга порожня', empty: 'Нове завдання чекатиме тут, поки звільниться агент.' },
+  { name: 'В роботі', of: ['planning', 'working', 'reviewing', 'running', 'checked'], cls: 'busy', icon: 'work', cells: 3, title: 'Агенти вільні', empty: 'Один складе план, другий зробить, третій перевірить.' },
+  { name: 'Потрібні ви', of: ['approval', 'failed', 'check', 'accept'], cls: 'yours', icon: 'you', cells: 2, title: 'Від вас нічого не треба', empty: 'Тут ви приймаєте роботу або повертаєте її із зауваженням.' },
+  { name: 'Готово', of: ['done'], cls: 'ready', icon: 'review', cells: 6, title: 'Готових робіт ще немає', empty: 'Відкрийте прийняту роботу, щоб узяти файли.' },
 ];
 const STATUS = { queued: 'У черзі', planning: 'Складає план', working: 'Виконує', reviewing: 'Перевіряє', approval: 'Чекає на ваше рішення', failed: 'Зупинено', done: 'Прийнято', later: 'Чекає на свою хвилю', checked: 'Перевірено, чекає на решту хвилі', running: 'Агенти працюють', check: 'План чекає на вас', accept: 'Чекає на ваше рішення' };
 const WHO = { plan: 'Планувальник', work: 'Виконавець', review: 'Контролер', you: 'Ви', system: 'Програма', lead: 'Координатор', arch: 'Архітектор' };
@@ -36,6 +36,7 @@ function view(name) {
 }
 for (const v of ['board', 'map', 'office']) $(`to-${v}`).onclick = () => view(v);
 const ICONS = {
+  clock: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.2V10l2.6 1.8"/>',
   plan: '<path d="M7.5 5.5h8M7.5 10h8M7.5 14.5h8M4 5.5h.01M4 10h.01M4 14.5h.01"/>', work: '<path d="M4 16l.8-3.4L13 4.4l2.6 2.6-8.2 8.2zM11.3 6.1l2.6 2.6"/>',
   review: '<path d="M4.5 10.5l3.7 3.7L15.5 6.5"/>', you: '<circle cx="10" cy="7" r="2.8"/><path d="M4.5 16c.7-3 2.8-4.3 5.5-4.3s4.8 1.3 5.5 4.3"/>',
   system: '<path d="M10 5v6M10 14.5h.01"/>', lead: '<circle cx="10" cy="5" r="2"/><circle cx="5" cy="15" r="2"/><circle cx="15" cy="15" r="2"/><path d="M9 6.8L6 13.2M11 6.8l3 6.4"/>', arch: '<path d="M10 3.5l6.5 3.5L10 10.5 3.5 7zM3.5 11l6.5 3.5 6.5-3.5"/>',
@@ -106,12 +107,16 @@ function card(t) {
   b.dataset.id = t.id;
   return b;
 }
+// Порожня колонка: стільники зі значком посередині
+const hex = (x, y, r, cls) => `<polygon class="${cls}" points="${[0, 1, 2, 3, 4, 5].map(i => `${(x + r * Math.sin(i * Math.PI / 3)).toFixed(1)},${(y - r * Math.cos(i * Math.PI / 3)).toFixed(1)}`).join(' ')}"/>`;
+const AROUND = [[41.6, 0], [-20.8, -36], [20.8, 36], [-41.6, 0], [20.8, -36], [-20.8, 36]];
+const comb = c => el('div', { className: 'comb', innerHTML: `<svg viewBox="-66 -62 132 124" aria-hidden="true">${AROUND.map(([x, y], i) => hex(x, y, 20, i < c.cells ? 'full' : 'cell')).join('')}${hex(0, 0, 21, 'mid')}<g transform="translate(-13 -13) scale(1.3)" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[c.icon]}</g></svg>` });
 function renderBoard() {
   const focus = document.activeElement?.dataset?.id, tops = [...$('board').children].map(c => c.scrollTop);
   $('board').replaceChildren(...COLUMNS.map(c => {
     const list = [...state.epics, ...state.tasks.filter(t => !t.epic || !['done'].includes(t.status))].filter(t => c.of.includes(t.status)).sort((a, b) => a.createdAt - b.createdAt);
     if (c.name !== 'Черга') list.reverse();
-    return el('div', { className: `col ${c.cls || ''}${list.length ? ' has' : ''}` }, el('h2', {}, c.name, el('span', { textContent: list.length })), ...(list.length ? list.map(card) : [el('p', { className: 'empty', textContent: c.empty })]));
+    return el('div', { className: `col ${c.cls}${list.length ? ' has' : ''}` }, el('h2', {}, badge(c.icon), c.name, el('span', { textContent: list.length })), ...(list.length ? list.map(card) : [el('div', { className: 'calm' }, comb(c), el('b', { textContent: c.title }), el('p', { textContent: c.empty }))]));
   }));
   [...$('board').children].forEach((c, i) => { c.scrollTop = tops[i] || 0; });
   if (focus) $('board').querySelector(`[data-id="${focus}"]`)?.focus();
@@ -307,11 +312,16 @@ async function send(demo) {
   sending = true;
   try {
     const epic = use.epic;
-    if (await api('tasks', { brief, demo, epic, access: { folders: [...picked], ...use }, files: await Promise.all(attached.map(read)) })) { $('composer').reset(); attached = []; picked.clear(); use.browser = use.commands = use.epic = false; renderAccess(); if (epic) view('map'); }
+    if (await api('tasks', { brief, demo, epic, access: { folders: [...picked], ...use }, files: await Promise.all(attached.map(read)) })) { $('composer').reset(); grow($('brief')); attached = []; picked.clear(); use.browser = use.commands = use.epic = false; renderAccess(); if (epic) view('map'); }
   } catch { toast('Не вдалося прочитати файл.'); } finally { sending = false; }
 }
 $('composer').onsubmit = e => { e.preventDefault(); send(false); };
 $('demo').onclick = () => send(true);
+// Поле росте разом із текстом, а довгий текст прокручується всередині
+function grow(t) { t.style.height = 'auto'; t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`; }
+document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') grow(e.target); });
+addEventListener('resize', () => grow($('brief')));
+grow($('brief'));
 $('brief').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false); };
 
 const form = $('settings-form');
