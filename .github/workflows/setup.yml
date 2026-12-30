@@ -2,11 +2,12 @@ name: Setup
 on:
   push:
     tags: ['v*']
+    branches: [mac]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  setup:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -28,3 +29,27 @@ jobs:
         shell: powershell
         timeout-minutes: 6
         run: ./installer/test.ps1
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q dmgbuild==1.6.7
+          PATH="$RUNNER_TEMP/py/bin:$PATH" ./installer/mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vulyk-mac
+          path: build/Vulyk-mac.dmg
+      - name: Install, start, crash, quit
+        timeout-minutes: 5
+        run: ./installer/mac/test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-screens
+          path: build/mac-*.png

@@ -1,0 +1,42 @@
+#!/bin/bash
+# Перевіряє DMG на чистому Mac: встановлення, запуск без Node.js, аварійне закриття, вихід. Знімки екрана: build/mac-*.png
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+U=http://127.0.0.1:4317; A="/Applications/Вулик.app"; D="$HOME/Library/Application Support/Vulyk"
+check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; screencapture -x build/mac-fail.png; exit 1; fi; }
+up() { curl -fs -m 2 "$U/api/ping" | grep -q vulyk; }
+waitfor() { for _ in $(seq 60); do if up; then [ "$1" = up ] && return 0; else [ "$1" = down ] && return 0; fi; sleep .5; done; return 1; }
+pid() { pgrep -f "^$A/Contents/MacOS/Vulyk"; }
+servers() { pgrep -f "^$A/Contents/Helpers/node" | wc -l | tr -d ' '; }
+start() { env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin open "$A"; }
+state() { curl -fs "$U/api/state"; }
+
+check 'port is free' '! up'
+hdiutil attach -quiet build/Vulyk-mac.dmg -mountpoint /tmp/vulyk-dmg
+check 'app and Applications link are in the image' '[ -d "/tmp/vulyk-dmg/Вулик.app" ] && [ "$(readlink /tmp/vulyk-dmg/Програми)" = /Applications ]'
+open /tmp/vulyk-dmg; sleep 5; screencapture -x build/mac-dmg.png
+cp -R "/tmp/vulyk-dmg/Вулик.app" /Applications/
+hdiutil detach -quiet /tmp/vulyk-dmg -force
+check 'signature is intact' 'codesign --verify --strict --deep "$A"'
+check 'works on Apple Silicon and Intel' 'for f in MacOS/Vulyk Helpers/node; do [ "$(lipo -archs "$A/Contents/$f" | tr " " "\n" | sort | xargs)" = "arm64 x86_64" ] || exit 1; done'
+
+start
+check 'started' 'waitfor up'
+curl -fs -X POST -H "origin: $U" -H 'content-type: application/json' -d '{"brief":"Demo","demo":true}' "$U/api/tasks" >/dev/null
+for _ in $(seq 60); do
+  s=$(state); st=$(jq -r '.tasks[0].status' <<<"$s"); ask=$(jq -r '.tasks[0].ask.id // empty' <<<"$s"); id=$(jq -r '.tasks[0].id' <<<"$s")
+  [ -n "$ask" ] && curl -fs -X POST -H "origin: $U" -H 'content-type: application/json' -d "{\"id\":\"$ask\",\"allow\":true}" "$U/api/tasks/$id/answer" >/dev/null
+  [ "$st" = approval ] && break; sleep 1
+done
+check 'demo task finished' '[ "$st" = approval ]'
+check 'data is kept outside the app' '[ -f "$D/tasks.json" ] && [ ! -e "$A/Contents/Resources/app/data" ]'
+sleep 2; screencapture -x build/mac-app.png
+start; sleep 2
+check 'second start keeps one program' '[ "$(pid | wc -l | tr -d " ")" = 1 ] && [ "$(servers)" = 1 ]'
+
+kill -9 "$(pid)"; sleep 1; old=$(pgrep -f "^$A/Contents/Helpers/node")
+start; sleep 3
+check 'recovers after a crash' 'waitfor up && [ "$(servers)" = 1 ] && [ "$(pgrep -f "^$A/Contents/Helpers/node")" != "$old" ]'
+check 'tasks survive' '[ "$(state | jq ".tasks|length")" = 1 ]'
+kill "$(pid)"
+check 'quit stops the server' 'waitfor down && sleep 1 && [ "$(servers)" = 0 ]'

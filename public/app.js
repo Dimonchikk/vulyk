@@ -101,6 +101,13 @@ function section(name, key, build) {
   if (s.key === k) return;
   s.key = k; s.node.replaceChildren(...[build(s.node)].flat().filter(Boolean));
 }
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { // не всюди є доступ до буфера: копіюємо через тимчасове поле
+    const f = el('textarea', { value: text }), host = document.querySelector('dialog[open]') || document.body; host.append(f); f.select(); document.execCommand('copy'); f.remove();
+  }
+  toast('Скопійовано');
+}
 // Проста розмітка звітів. Усе вставляється лише як текст, тож HTML від агента не виконується.
 const inline = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(t => /^\*\*.+\*\*$/.test(t) ? el('strong', { textContent: t.slice(2, -2) }) : /^`.+`$/.test(t) ? el('code', { textContent: t.slice(1, -1) }) : t);
 function rich(text) {
@@ -274,7 +281,7 @@ const form = $('settings-form');
 function renderClaude() {
   const { claude, platform } = state.settings, shell = platform === 'win32' ? 'PowerShell' : 'терміналі';
   const again = el('button', { type: 'button', className: 'quiet', textContent: 'Перевірити', onclick: async () => { again.disabled = true; const c = await api('claude', {}); if (c) { state.settings.claude = c; toast(c.loggedIn ? 'Claude підключено' : c.installed ? 'Ще не виконано вхід' : 'Claude Code не знайдено'); } renderClaude(); } });
-  const code = text => el('div', { className: 'cmd' }, el('code', { textContent: text }), el('button', { type: 'button', className: 'quiet', textContent: 'Копіювати', onclick: () => navigator.clipboard.writeText(text).then(() => toast('Скопійовано')) }));
+  const code = text => el('div', { className: 'cmd' }, el('code', { textContent: text }), el('button', { type: 'button', className: 'quiet', textContent: 'Копіювати', onclick: () => copy(text) }));
   if (claude.loggedIn) $('claude-box').replaceChildren(el('p', { textContent: 'Підключено. Агенти працюють через Claude Code на цьому комп’ютері.' }));
   else if (claude.installed) $('claude-box').replaceChildren(el('p', { textContent: `Claude Code встановлено. Увійдіть у ньому у свій акаунт: виконайте цю команду в ${shell}, а потім натисніть «Перевірити».` }), code('claude auth login'), again);
   else $('claude-box').replaceChildren(el('p', { textContent: `Потрібна програма Claude Code. Виконайте цю команду в ${shell}, а потім натисніть «Перевірити».` }),

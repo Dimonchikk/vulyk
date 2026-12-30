@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Вулик</string>
+<key>CFBundleDisplayName</key><string>Вулик</string>
+<key>CFBundleIdentifier</key><string>io.github.dimonchikk.vulyk</string>
+<key>CFBundleExecutable</key><string>Vulyk</string>
+<key>CFBundleIconFile</key><string>Vulyk</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleDevelopmentRegion</key><string>uk</string>
+<key>CFBundleShortVersionString</key><string>VERSION</string>
+<key>CFBundleVersion</key><string>VERSION</string>
+<key>LSMinimumSystemVersion</key><string>13.5</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSDesktopFolderUsageDescription</key><string>Агенти працюють лише з папками, які ви вибрали у «Вулику».</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Агенти працюють лише з папками, які ви вибрали у «Вулику».</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Агенти працюють лише з папками, які ви вибрали у «Вулику».</string>
+</dict></plist>
