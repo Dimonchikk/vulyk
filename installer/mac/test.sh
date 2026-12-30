@@ -49,7 +49,7 @@ kill $other; wait $other 2>/dev/null
 check 'takes over when that server stops' 'sleep 3; waitfor up && [ "$(servers)" = 1 ] && [ "$(state | jq ".tasks|length")" = 1 ]'
 sleep 12; pkill -9 -f "^$A/Contents/Helpers/node"
 check 'restarts its own server' 'sleep 1; waitfor up && [ "$(servers)" = 1 ]'
-page() { lsof -nP -iTCP:4317 -sTCP:ESTABLISHED | grep -qi webkit; }
+page() { lsof +c 0 -nP -iTCP:4317 -sTCP:ESTABLISHED | grep -qi webkit; }
 for _ in $(seq 20); do page && break; sleep .5; done
 check 'the page reconnects' 'page'
 sleep 1; screencapture -x build/mac-again.png
