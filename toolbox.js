@@ -109,8 +109,11 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     return new Promise((ok, no) => {
       const env = { ...process.env }; delete env.ANTHROPIC_API_KEY;
       const win = process.platform === 'win32';
-      // Без цього cmd віддає кирилицю в старому кодуванні.
-      const p = spawn(win ? `chcp 65001>nul & ${cmd}` : cmd, { cwd, shell: true, env, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const options = { cwd, env, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] };
+      // Windows: cmd бачить нове кодування лише в новому процесі, інакше кирилиця стає знаками питання.
+      // Команда йде через змінну, тож зовнішній cmd не розбирає її лапки та знаки &.
+      const p = win ? spawn('cmd.exe', ['/v:on', '/d', '/s', '/c', '"chcp 65001>nul & cmd /v:off /d /s /c "!VULYK_CMD!""'], { ...options, env: { ...env, VULYK_CMD: cmd }, windowsVerbatimArguments: true })
+        : spawn(cmd, { ...options, shell: true });
       let out = '', late = false;
       const add = c => { if (out.length < 60000) out += c; };
       p.stdout.setEncoding('utf8').on('data', add); p.stderr.setEncoding('utf8').on('data', add);

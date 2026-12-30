@@ -151,6 +151,14 @@ test('папки: межі, секрети, копії перед зміною',
   await assert.rejects(checkFolder(dataDir, dataDir), /службові/);
 });
 
+test('команди: лапки, кілька команд, кирилиця, код завершення', async t => {
+  const { base, call } = await box(t);
+  await fs.writeFile(path.join(base, 'data', 'task', 'мій файл.txt'), 'вміст');
+  const show = process.platform === 'win32' ? 'type' : 'cat';
+  const out = await call('run_command', { command: `echo "раз & два" && ${show} "мій файл.txt" && node -e "process.exit(3)"`, cwd: '.', reason: '' });
+  assert.match(out, /Код завершення: 3/); assert.match(out, /раз & два/); assert.match(out, /вміст/);
+});
+
 test('відмова не запускає команду й не видаляє файл', async t => {
   const { base, call } = await box(t, {}, { allow: false });
   const f = path.join(base, 'мої', 'a.txt'); await fs.writeFile(f, 'x');
