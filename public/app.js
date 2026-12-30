@@ -36,14 +36,31 @@ function view(name) {
 }
 for (const v of ['board', 'map', 'office']) $(`to-${v}`).onclick = () => view(v);
 const ICONS = {
+  file: '<path d="M5.5 3.5h6l3 3v10h-9zM11.5 3.500v3h3"/>', text: '<path d="M4 5.5h12M4 9h12M4 12.500h7"/>', target: '<circle cx="10" cy="10" r="6.5"/><path d="M7.200 10.200l2 2 3.600-4"/>', info: '<circle cx="10" cy="10" r="6.5"/><path d="M10 9.200v4M10 6.600h.01"/>',
+  close: '<path d="M5.500 5.500l9 9M14.500 5.500l-9 9"/>', chat: '<path d="M4 4.500h12v8.500H9.500L6 16v-3H4z"/>', next: '<path d="M8 5.500l4.500 4.500L8 14.500"/>',
   clock: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.2V10l2.6 1.8"/>',
   plan: '<path d="M7.5 5.5h8M7.5 10h8M7.5 14.5h8M4 5.5h.01M4 10h.01M4 14.5h.01"/>', work: '<path d="M4 16l.8-3.4L13 4.4l2.6 2.6-8.2 8.2zM11.3 6.1l2.6 2.6"/>',
   review: '<path d="M4.5 10.5l3.7 3.7L15.5 6.5"/>', you: '<circle cx="10" cy="7" r="2.8"/><path d="M4.5 16c.7-3 2.8-4.3 5.5-4.3s4.8 1.3 5.5 4.3"/>',
   system: '<path d="M10 5v6M10 14.5h.01"/>', lead: '<circle cx="10" cy="5" r="2"/><circle cx="5" cy="15" r="2"/><circle cx="15" cy="15" r="2"/><path d="M9 6.8L6 13.2M11 6.8l3 6.4"/>', arch: '<path d="M10 3.5l6.5 3.5L10 10.5 3.5 7zM3.5 11l6.5 3.5 6.5-3.5"/>',
 };
-const badge = who => el('i', { className: 'who', innerHTML: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[who] || ICONS.system}</svg>` });
+const svg = (name, size = 16) => `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.system}</svg>`;
+const badge = who => el('i', { className: 'who', innerHTML: svg(who) });
 const dayName = at => { const d = new Date(at), n = new Date(), ago = Math.round((new Date(n).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5); return ago < 1 ? 'Сьогодні' : ago === 1 ? 'Учора' : d.toLocaleDateString('uk', { day: 'numeric', month: 'long' }); };
 const FIRST = [['plan', 'Складе план і критерії'], ['work', 'Зробить роботу'], ['review', 'Перевірить результат']];
+// Стрічка подій для журналу й картки завдання. Кілька дій поспіль того самого агента показуємо одним блоком.
+function timeline(rows, named) {
+  const out = []; let day, last, lines;
+  for (const l of rows) {
+    const d = dayName(l.at);
+    if (d !== day) { out.push(el('li', { className: 'day', textContent: d })); day = d; last = null; }
+    if (!last || last.t !== l.t || last.who !== l.who) {
+      lines = el('div', {}, el('div', { className: 'head' }, el('b', { textContent: WHO[l.who] }), named && el('button', { textContent: `№${l.t.num}`, title: l.t.title, onclick: () => open(l.t.id) })));
+      out.push(el('li', { className: `step ${l.who}` }, badge(l.who), lines));
+    }
+    lines.append(el('p', {}, el('span', { textContent: l.text }), el('time', { textContent: new Date(l.at).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) }))); last = l;
+  }
+  return out;
+}
 let journalKey = '';
 function renderMap() {
   map.update(state);
@@ -55,18 +72,7 @@ function renderMap() {
   const list = $('journal').querySelector('ul'); $('journal').classList.toggle('blank', !rows.length);
   if (!rows.length) return list.replaceChildren(el('li', { className: 'intro' }, el('strong', { textContent: 'Поки що тихо' }), el('p', { textContent: 'Доручіть завдання, і тут буде видно кожен крок агентів.' })),
     ...FIRST.map(([who, text]) => el('li', { className: `step ${who}` }, badge(who), el('div', {}, el('b', { textContent: WHO[who] }), el('p', {}, el('span', { textContent: text }))))));
-  // Кілька дій поспіль того самого агента показуємо одним блоком.
-  const out = []; let day, last, lines;
-  for (const l of rows) {
-    const d = dayName(l.at);
-    if (d !== day) { out.push(el('li', { className: 'day', textContent: d })); day = d; last = null; }
-    if (last?.t !== l.t || last.who !== l.who) {
-      lines = el('div', {}, el('div', { className: 'head' }, el('b', { textContent: WHO[l.who] }), el('button', { textContent: `№${l.t.num}`, title: l.t.title, onclick: () => open(l.t.id) })));
-      out.push(el('li', { className: `step ${l.who}` }, badge(l.who), lines));
-    }
-    lines.append(el('p', {}, el('span', { textContent: l.text }), el('time', { textContent: new Date(l.at).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) }))); last = l;
-  }
-  list.replaceChildren(...out);
+  list.replaceChildren(...timeline(rows, true));
 }
 $('theme').onclick = () => { const d = document.documentElement.dataset; d.theme = d.theme === 'dark' ? 'light' : 'dark'; store('theme', d.theme); office.repaint(); };
 
@@ -151,24 +157,38 @@ function rich(text) {
   return out;
 }
 const ul = (tag, items) => el(tag, {}, ...items.map(textContent => el('li', { textContent })));
-const logList = t => t.log.length > 0 && [el('h3', { textContent: 'Хід роботи' }), el('ul', { className: 'log' }, ...t.log.slice().reverse().map(l => el('li', {}, el('time', { textContent: new Date(l.at).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) }), el('b', { textContent: WHO[l.who] }), el('span', { textContent: l.text }))))];
+const block = (icon, title, extra, ...body) => el('section', { className: 'block' }, el('h3', {}, badge(icon), title, extra), ...body);
+const logList = t => t.log.length > 0 && block('clock', 'Хід роботи', null, el('ul', { className: 'feed' }, ...timeline(t.log.slice().reverse())));
+const TONE = { approval: 'you', check: 'you', accept: 'you', failed: 'bad', done: 'ok', checked: 'ok', queued: 'wait', later: 'wait' };
+const cardHead = (t, ...chips) => el('div', { className: 'cap' }, el('div', { className: 'top' }, el('h2', { textContent: t.title }), el('button', { className: 'round', title: 'Закрити (Esc)', ariaLabel: 'Закрити', innerHTML: svg('close', 18), onclick: close })),
+  el('div', { className: 'chips' }, el('span', { className: `pill ${TONE[t.status] || 'go'}`, textContent: t.ask ? 'Просить дозволу' : STATUS[t.status] }), ...chips.filter(Boolean).map(textContent => el('span', { textContent }))));
+// Шлях завдання: план, робота, перевірка, ваше рішення
+const STAGES = [['plan', 'План'], ['work', 'Робота'], ['review', 'Перевірка'], ['you', 'Ви']], AT = { queued: -1, later: -1, planning: 0, check: 0, working: 1, running: 1, reviewing: 2, approval: 3, accept: 3, checked: 4, done: 4 };
+function path(t, stop) {
+  const failed = t.status === 'failed', at = failed ? t.review ? 2 : t.plan || t.parts?.length ? 1 : 0 : AT[t.status] ?? 1, last = t.log.at(-1), live = !failed && at < 3 && t.status !== 'later' && t.status !== 'check';
+  return el('div', { className: 'route' }, el('ol', {}, ...STAGES.map(([icon, name], i) => el('li', { className: i < at ? 'ok' : i === at ? failed ? 'bad' : i === 3 || t.status === 'check' ? 'you' : 'now' : '' }, badge(i < at ? 'review' : icon), el('span', { textContent: name })))),
+    live && el('div', { className: 'live' }, el('p', { textContent: t.ask ? 'Чекає на ваш дозвіл' : at < 0 ? 'Почне, щойно звільниться агент' : last ? `${WHO[last.who]}: ${last.text}` : STATUS[t.status] }), el('button', { className: 'quiet', textContent: 'Зупинити', onclick: stop })));
+}
+const onEnter = (field, go) => { field.title = 'Enter: надіслати. Shift+Enter: новий рядок.'; field.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } }); };
 const act = (t, name, data) => api(`tasks/${t.id}/${name}`, data);
 
 function decision(t) {
   if (t.status === 'approval' || t.status === 'done' && !t.epic) {
     const text = el('textarea', { rows: 3, placeholder: 'Наприклад: зроби коротше і додай ціни в гривнях' });
     text.setAttribute('aria-label', 'Що змінити');
-    return el('div', { className: t.status === 'approval' ? 'decide' : '' },
+    const back = () => text.value.trim() ? act(t, 'return', { comment: text.value }) : (toast('Напишіть, що змінити.'), text.focus()); onEnter(text, back);
+    return el('div', { className: t.status === 'approval' ? 'decide' : 'block' },
+      el('h3', {}, badge(t.status === 'approval' ? 'you' : 'chat'), t.status === 'approval' ? 'Приймаєте роботу?' : 'Хочете щось змінити?'),
       t.status === 'approval' && t.review && el('p', { textContent: `Контролер: ${t.review.summary}` }),
       t.status === 'approval' && t.review?.issues.length > 0 && ul('ul', t.review.issues),
-      el('h3', { textContent: 'Що змінити?' }), text,
+      text,
       el('div', { className: 'bar' },
-        el('button', { className: 'quiet', textContent: 'Повернути агентам', onclick: () => text.value.trim() ? act(t, 'return', { comment: text.value }) : (toast('Напишіть, що змінити.'), text.focus()) }),
+        el('button', { className: 'quiet', textContent: 'Повернути агентам', onclick: back }),
         t.status === 'approval' && el('button', { className: 'primary', textContent: 'Прийняти', onclick: async () => { if (await act(t, 'approve')) toast('Прийнято'); } })));
   }
   if (t.epic && ['later', 'checked', 'done'].includes(t.status)) return null;
-  if (t.status === 'failed') return el('div', { className: 'decide' }, el('p', { textContent: t.error }), el('button', { className: 'primary', textContent: 'Продовжити', onclick: () => act(t, 'retry') }));
-  return el('div', { className: 'bar' }, el('button', { className: 'quiet', textContent: 'Зупинити', onclick: () => act(t, 'stop') }));
+  if (t.status === 'failed') return el('div', { className: 'decide bad' }, el('h3', {}, badge('system'), 'Роботу зупинено'), el('p', { textContent: t.error }), el('button', { className: 'primary', textContent: 'Продовжити', onclick: () => act(t, 'retry') }));
+  return null;
 }
 async function files(t, node) {
   const kind = t.waves === undefined ? 'tasks' : 'epics';
@@ -181,41 +201,51 @@ async function files(t, node) {
     else if (/\.(pdf|docx?|xlsx?|zip|pptx?)$/i.test(f.path) || f.size > 1e6) preview.replaceChildren(el('p', { textContent: 'Цей файл зручніше відкрити з папки.' }));
     else preview.replaceChildren(el('pre', { className: 'preview', textContent: await fetch(url).then(r => r.text()).catch(() => 'Не вдалося відкрити файл.') }));
   };
-  node.replaceChildren(...list.length ? [el('h3', { textContent: 'Файли' }), el('div', { className: 'files' }, ...list.map(f => el('button', { textContent: f.path, onclick: () => show(f) }))), preview,
-    el('div', { className: 'bar' }, el('button', { className: 'quiet', textContent: 'Відкрити папку', onclick: () => api(`${kind}/${t.id}/open`) }))] : []);
+  const size = n => n < 1024 ? `${n} Б` : n < 1048576 ? `${Math.round(n / 1024)} КБ` : `${(n / 1048576).toFixed(1)} МБ`;
+  const row = f => {
+    const parts = f.path.split('/'), name = parts.pop(), type = /\.([a-z0-9]{1,4})$/i.exec(name)?.[1] || '…';
+    const b = el('button', { title: f.path, ariaPressed: 'false', onclick: () => {
+      const on = b.ariaPressed !== 'true'; for (const x of b.parentNode.children) x.ariaPressed = 'false';
+      if (on) { b.ariaPressed = 'true'; show(f); } else preview.replaceChildren();
+    } }, el('i', { textContent: type }), el('span', {}, el('b', { textContent: name }), el('small', { textContent: [parts.join('/'), size(f.size)].filter(Boolean).join(', ') })), el('em', { innerHTML: svg('next') }));
+    return b;
+  };
+  node.replaceChildren(...list.length ? [block('file', 'Файли', el('button', { className: 'link', textContent: 'Відкрити папку', onclick: () => api(`${kind}/${t.id}/open`) }),
+    el('div', { className: 'files' }, ...list.map(row)), preview)] : []);
 }
 // Вікно великого проєкту: план, хвилі, рішення, файли
 function epicDecision(e, parts) {
   const go = (name, data) => api(`epics/${e.id}/${name}`, data);
   const stopped = parts.filter(t => t.status === 'failed').length;
-  if (e.status === 'failed' || stopped && e.status === 'running') return el('div', { className: 'decide' }, el('p', { textContent: e.error || `Зупинено частин: ${stopped}.` }), el('button', { className: 'primary', textContent: 'Продовжити', onclick: () => go('resume') }));
-  if (!['check', 'accept', 'done'].includes(e.status)) return el('div', { className: 'bar' }, el('button', { className: 'quiet', textContent: 'Зупинити проєкт', onclick: () => go('stop') }));
+  if (e.status === 'failed' || stopped && e.status === 'running') return el('div', { className: 'decide bad' }, el('h3', {}, badge('system'), 'Роботу зупинено'), el('p', { textContent: e.error || `Зупинено частин: ${stopped}.` }), el('button', { className: 'primary', textContent: 'Продовжити', onclick: () => go('resume') }));
+  if (!['check', 'accept', 'done'].includes(e.status)) return null;
   const text = el('textarea', { rows: 3, placeholder: e.status === 'check' ? 'Наприклад: об’єднай тексти й каталог в одну частину' : 'Наприклад: зроби однаковий стиль на всіх сторінках' });
   text.setAttribute('aria-label', 'Що змінити');
-  const last = e.wave >= e.waves;
-  return el('div', { className: e.status === 'done' ? '' : 'decide' },
+  const last = e.wave >= e.waves, back = () => text.value.trim() ? go('return', { comment: text.value }) : (toast('Напишіть, що змінити.'), text.focus()); onEnter(text, back);
+  return el('div', { className: e.status === 'done' ? 'block' : 'decide' },
+    el('h3', {}, badge(e.status === 'done' ? 'chat' : 'you'), e.status === 'check' ? 'Запускаємо за цим планом?' : e.status === 'done' ? 'Хочете щось змінити?' : 'Приймаєте роботу?'),
     e.status === 'check' && el('p', { textContent: `Координатор розділив проєкт на частини: ${e.parts.length}. Перевірте план і запускайте.${state.settings.engine === 'api' && !e.demo ? ` Ліміт витрат діє на кожну частину окремо: $${state.settings.budget}.` : ''}` }),
     e.status === 'accept' && e.review && el('p', { textContent: `Архітектор: ${e.review.summary}` }),
     e.status === 'accept' && e.review?.issues.length > 0 && ul('ul', e.review.issues.map(i => `Частина ${i.part}: ${i.text}`)),
-    el('h3', { textContent: 'Що змінити?' }), text,
+    text,
     el('div', { className: 'bar' },
-      el('button', { className: 'quiet', textContent: e.status === 'check' ? 'Змінити план' : 'Повернути агентам', onclick: () => text.value.trim() ? go('return', { comment: text.value }) : (toast('Напишіть, що змінити.'), text.focus()) }),
+      el('button', { className: 'quiet', textContent: e.status === 'check' ? 'Змінити план' : 'Повернути агентам', onclick: back }),
       e.status === 'check' && el('button', { className: 'primary', textContent: 'Запустити', onclick: () => go('start') }),
       e.status === 'accept' && el('button', { className: 'primary', textContent: last ? 'Прийняти проєкт' : `Прийняти й почати хвилю ${e.wave + 1}`, onclick: () => go('accept') })));
 }
 function renderEpic(e) {
   const parts = state.tasks.filter(t => t.epic === e.id), cost = parts.reduce((n, t) => n + t.cost, e.cost);
   section('head', [e.title, e.status, e.wave, cost], () => [
-    el('div', { className: 'top' }, el('h2', { textContent: e.title }), el('button', { className: 'quiet', id: 'drawer-close', textContent: 'Закрити', onclick: close })),
-    el('p', { className: 'meta', textContent: `Проєкт №${e.num}. ${STATUS[e.status]}${e.wave ? `. Хвиля ${e.wave} з ${e.waves}` : ''}. ${e.demo ? 'Демо, ШІ не викликається.' : e.engine === 'api' ? `Витрачено приблизно $${cost.toFixed(2)}.` : ''}` })]);
+    cardHead(e, `Проєкт №${e.num}`, e.wave > 0 && `Хвиля ${e.wave} з ${e.waves}`, e.demo ? 'Демо без ШІ' : e.engine === 'api' && `≈ $${cost.toFixed(2)}`)]);
+  section('path', [e.status, e.log.at(-1)], () => path(e, () => api(`epics/${e.id}/stop`)));
   section('decision', [e.status, e.error, e.review, e.wave, parts.filter(t => t.status === 'failed').length], () => epicDecision(e, parts));
   section('auto', [e.auto, e.status], () => e.status !== 'done' && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: e.auto, onchange: x => api(`epics/${e.id}/auto`, { on: x.target.checked }) }), 'Приймати проміжні хвилі без мене, якщо зауважень немає'));
-  section('parts', [e.parts, parts.map(t => [t.status, Boolean(t.ask)])], () => Array.from({ length: e.waves }, (_, w) => [el('h3', { textContent: `Хвиля ${w + 1}` }), el('ul', { className: 'parts' }, ...e.parts.map((p, i) => [p, i]).filter(([p]) => p.wave === w + 1).map(([p, i]) => {
+  section('parts', [e.parts, parts.map(t => [t.status, Boolean(t.ask)])], () => Array.from({ length: e.waves }, (_, w) => block('lead', `Хвиля ${w + 1}`, null, el('ul', { className: 'parts' }, ...e.parts.map((p, i) => [p, i]).filter(([p]) => p.wave === w + 1).map(([p, i]) => {
     const t = parts[i];
     return el('li', {}, el('span', { textContent: `${e.num}.${i + 1}` }), el('div', {}, t ? el('button', { textContent: p.title, onclick: () => open(t.id) }) : p.title, el('small', { textContent: t ? p.files.join(', ') : `${p.task} Файли: ${p.files.join(', ')}` })), el('span', { textContent: t ? t.ask ? 'Просить дозволу' : STATUS[t.status] : '' }));
-  }))]).flat());
+  })))));
   section('files', [e.status, parts.map(t => t.log.filter(l => /^(Записує|Редагує|Переміщує|Видаляє)/.test(l.text)).length)], node => { files(e, node); return [...node.childNodes]; });
-  section('brief', e.brief, () => [el('h3', { textContent: 'Опис проєкту' }), el('p', { textContent: e.brief })]);
+  section('brief', e.brief, () => block('text', 'Опис проєкту', null, el('p', { textContent: e.brief })));
   section('log', e.log, () => logList(e));
   section('delete', e.status, () => ['done', 'failed', 'check', 'accept'].includes(e.status) && el('div', { className: 'bar' }, el('button', { className: 'danger link', textContent: 'Видалити проєкт', onclick: () => { if (confirm(`Видалити проєкт «${e.title}» разом з усіма його частинами й файлами? Відновити їх не вийде.`)) api(`epics/${e.id}`, {}, 'DELETE'); } })));
 }
@@ -225,20 +255,22 @@ function renderDrawer() {
   const t = state.tasks.find(t => t.id === openId);
   if (!t) return close();
   const owner = t.epic && state.epics.find(e => e.id === t.epic), model = state.models.find(m => m.id === t.model)?.name;
-  section('head', [t.title, t.status, t.round, t.cost, model], () => [
-    el('div', { className: 'top' }, el('h2', { textContent: t.title }), el('button', { className: 'quiet', id: 'drawer-close', textContent: 'Закрити', onclick: close })),
-    el('p', { className: 'meta', textContent: `№${t.num}. ${STATUS[t.status]}${t.round > 1 ? `, коло ${t.round}` : ''}. ${model ? `${model}. ` : ''}${t.demo ? 'Демо, ШІ не викликається.' : t.engine === 'api' ? `Витрачено приблизно $${t.cost.toFixed(2)}.` : ''}` })]);
+  section('head', [t.title, t.status, Boolean(t.ask), t.round, t.cost, model], () => [
+    cardHead(t, `№${t.num}`, t.round > 1 && `Коло ${t.round}`, model, t.demo ? 'Демо без ШІ' : t.engine === 'api' && `≈ $${t.cost.toFixed(2)}`)]);
+  section('path', [t.status, t.log.at(-1), Boolean(t.ask)], () => path(t, () => act(t, 'stop')));
   section('owner', owner?.title, () => owner && el('p', {}, `Частина проєкту №${owner.num}, хвиля ${t.wave}. Змінює: ${t.files.join(', ')}. `, el('button', { className: 'link', textContent: 'Відкрити проєкт', onclick: () => open(owner.id) })));
   section('ask', t.ask, () => t.ask && askBox(t, true));
   section('decision', [t.status, t.error, t.review, t.feedback.length], () => decision(t));
-  section('report', t.report, () => t.report && [el('h3', { textContent: 'Звіт виконавця' }), ...rich(t.report)]);
+  section('report', t.report, () => t.report && block('work', 'Звіт виконавця', null, el('div', { className: 'rich' }, ...rich(t.report))));
   section('files', [t.status, t.log.filter(l => /^(Записує|Редагує|Переміщує|Видаляє)/.test(l.text)).length], node => { files(t, node); return [...node.childNodes]; });
-  section('brief', [t.brief, t.feedback], () => [el('h3', { textContent: 'Завдання' }), el('p', { textContent: t.brief }), t.feedback.length > 0 && el('h3', { textContent: 'Ваші зауваження' }), t.feedback.length > 0 && ul('ol', t.feedback)]);
-  section('plan', t.plan, () => t.plan && [el('h3', { textContent: 'План' }), ul('ol', t.plan.steps), el('h3', { textContent: 'За чим перевіряють' }), ul('ul', t.plan.criteria), t.plan.assumptions.length > 0 && el('h3', { textContent: 'Припущення' }), t.plan.assumptions.length > 0 && ul('ul', t.plan.assumptions)]);
+  section('brief', [t.brief, t.feedback], () => [block('text', 'Завдання', null, el('p', { textContent: t.brief })), t.feedback.length > 0 && block('chat', 'Ваші зауваження', null, ul('ol', t.feedback))]);
+  section('plan', [t.plan, t.review?.passed], () => t.plan && [t.plan.steps.length > 0 && block('plan', 'План', null, ul('ol', t.plan.steps)),
+    t.plan.criteria.length > 0 && block('target', 'За чим перевіряють', t.review?.passed && el('span', { className: 'pill ok', textContent: 'Перевірку пройдено' }), Object.assign(ul('ul', t.plan.criteria), { className: `ticks${t.review?.passed ? ' ok' : ''}` })),
+    t.plan.assumptions.length > 0 && block('info', 'Припущення', null, ul('ul', t.plan.assumptions))]);
   section('log', t.log, () => logList(t));
   section('delete', t.status, () => !t.epic && ['done', 'failed', 'approval'].includes(t.status) && el('div', { className: 'bar' }, el('button', { className: 'danger link', textContent: 'Видалити завдання', onclick: () => { if (confirm(`Видалити завдання «${t.title}» разом з усіма його файлами? Відновити їх не вийде.`)) api(`tasks/${t.id}`, {}, 'DELETE'); } })));
 }
-function open(id) { returnFocus = id; openId = id; sections = {}; $('drawer').replaceChildren(); $('drawer').hidden = false; renderDrawer(); $('drawer').scrollTop = 0; $('drawer-close')?.focus(); }
+function open(id) { returnFocus = id; openId = id; sections = {}; $('drawer').replaceChildren(); $('drawer').hidden = false; renderDrawer(); $('drawer').scrollTop = 0; $('drawer').focus(); }
 function close() { openId = null; $('drawer').hidden = true; if (returnFocus) $(shown).querySelector(`[data-id="${returnFocus}"]`)?.focus(); returnFocus = null; }
 addEventListener('keydown', e => { if (e.key === 'Escape' && $('browse').open) return; if (e.key === 'Escape' && !$('folders').hidden) { toggleFolders(false); $('folders-open').focus(); } else if (e.key === 'Escape' && openId && !$('settings').open) close(); });
 
@@ -322,7 +354,7 @@ function grow(t) { t.style.height = 'auto'; t.style.height = `${t.scrollHeight +
 document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') grow(e.target); });
 addEventListener('resize', () => grow($('brief')));
 grow($('brief'));
-$('brief').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false); };
+onEnter($('brief'), () => send(false));
 
 const form = $('settings-form');
 // Підключення: «Вулик» усе встановлює сам, людина лише входить у свій акаунт.
