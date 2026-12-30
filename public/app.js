@@ -307,16 +307,22 @@ form.onsubmit = async e => {
   if (await api('settings', { engine: form.engine.value, apiKey: form.apiKey.value, model: form.model.value, effort: form.effort.value, parallel: +form.parallel.value, maxReworks: +form.maxReworks.value, budget: +form.budget.value, webSearch: form.webSearch.checked })) { form.apiKey.value = ''; $('settings').close(); toast('Збережено'); }
 };
 
-const events = new EventSource('/api/events');
-events.onmessage = e => {
-  state = JSON.parse(e.data);
-  $('offline').hidden = true;
-  $('link').classList.toggle('on', state.settings.ready);
-  $('link').lastElementChild.textContent = state.settings.ready ? 'Claude підключено' : 'Підключити Claude';
-  $('link').setAttribute('aria-label', $('link').lastElementChild.textContent);
-  renderAsks(); renderBoard(); renderAccess(); office.update(state.tasks, state.settings.parallel); if (shown === 'map') renderMap();
-  if (openId) renderDrawer();
-};
-events.onerror = () => { $('offline').hidden = false; };
+function connect() {
+  const events = new EventSource('/api/events');
+  events.onmessage = e => {
+    state = JSON.parse(e.data);
+    $('offline').hidden = true;
+    $('link').classList.toggle('on', state.settings.ready);
+    $('link').lastElementChild.textContent = state.settings.ready ? 'Claude підключено' : 'Підключити Claude';
+    $('link').setAttribute('aria-label', $('link').lastElementChild.textContent);
+    renderAsks(); renderBoard(); renderAccess(); office.update(state.tasks, state.settings.parallel); if (shown === 'map') renderMap();
+    if (openId) renderDrawer();
+  };
+  events.onerror = () => {
+    $('offline').hidden = false;
+    if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000); // браузер здався: пробуємо самі
+  };
+}
+connect();
 let saved; try { saved = localStorage.getItem('view'); } catch {}
 view(['map', 'office'].includes(saved) ? saved : 'board');

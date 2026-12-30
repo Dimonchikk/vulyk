@@ -40,3 +40,18 @@ check 'recovers after a crash' 'waitfor up && [ "$(servers)" = 1 ] && [ "$(pgrep
 check 'tasks survive' '[ "$(state | jq ".tasks|length")" = 1 ]'
 kill "$(pid)"
 check 'quit stops the server' 'waitfor down && sleep 1 && [ "$(servers)" = 0 ]'
+
+# Показувала чужий «Вулик», а його закрили: має запустити свій
+VULYK_DATA=$(mktemp -d) node "$A/Contents/Resources/app/server.js" >/dev/null 2>&1 & other=$!
+waitfor up; start; sleep 4
+check 'shows a server that is already running' '[ "$(servers)" = 0 ] && [ "$(state | jq ".tasks|length")" = 0 ]'
+kill $other; wait $other 2>/dev/null
+check 'takes over when that server stops' 'sleep 3; waitfor up && [ "$(servers)" = 1 ] && [ "$(state | jq ".tasks|length")" = 1 ]'
+sleep 12; pkill -9 -f "^$A/Contents/Helpers/node"
+check 'restarts its own server' 'sleep 1; waitfor up && [ "$(servers)" = 1 ]'
+page() { lsof -nP -iTCP:4317 -sTCP:ESTABLISHED | grep -qi webkit; }
+for _ in $(seq 20); do page && break; sleep .5; done
+check 'the page reconnects' 'page'
+sleep 1; screencapture -x build/mac-again.png
+kill "$(pid)"
+check 'quits cleanly again' 'waitfor down && sleep 1 && [ "$(servers)" = 0 ]'

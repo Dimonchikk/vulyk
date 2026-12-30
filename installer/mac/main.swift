@@ -12,6 +12,9 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
     var web: WKWebView!
     var server: Process?
     var errors = Data()
+    var started = Date()
+    var misses = 0
+    var watch: Timer?
     var quitting = false
     var signals: [DispatchSourceSignal] = []
 
@@ -28,10 +31,21 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         // «Вулик» уже могли запустити з архіву: тоді показуємо його, а не заважаємо.
         ping { running in
             if running { self.web.load(URLRequest(url: address)) } else { self.startServer() }
+            self.watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in self.checkServer() }
         }
     }
 
-    func startServer() {
+    // Чужий «Вулик», який ми показували, могли закрити: тоді запускаємо свій.
+    func checkServer() {
+        guard server == nil, !quitting else { return }
+        ping { running in
+            self.misses = running ? 0 : self.misses + 1
+            if self.misses >= 2, self.server == nil, !self.quitting { self.misses = 0; self.startServer() }
+        }
+    }
+
+    func startServer(reload: Bool = true) {
+        errors = Data(); started = Date()
         try? FileManager.default.createDirectory(atPath: dataFolder, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: node)
@@ -52,12 +66,16 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         }
         p.terminationHandler = { p in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                if !self.quitting { self.fail(String(decoding: self.errors, as: UTF8.self)) }
+                if self.quitting { return }
+                self.server = nil
+                // Попрацював і впав: піднімаємо знову, сторінка під'єднається сама. Не зміг запуститися: показуємо чому.
+                if Date().timeIntervalSince(self.started) > 10 { return self.startServer(reload: false) }
+                self.ping { running in if !running { self.fail(String(decoding: self.errors, as: UTF8.self)) } }
             }
         }
         do { try p.run() } catch { return fail(error.localizedDescription) }
         server = p
-        waitAndLoad(100)
+        if reload { waitAndLoad(100) }
     }
 
     func waitAndLoad(_ left: Int) {
@@ -140,6 +158,9 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let u = a.request.url, ["http", "https"].contains(u.scheme) { NSWorkspace.shared.open(u) }
         return nil
+    }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        if (e as NSError).domain == NSURLErrorDomain, (e as NSError).code != NSURLErrorCancelled { waitAndLoad(100) }
     }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { reload() }
     func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
