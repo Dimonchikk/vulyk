@@ -1,12 +1,12 @@
 {
   "name": "vulyk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Дошка завдань для ШІ-агентів: план, робота, перевірка, ваше рішення",
   "scripts": {
     "start": "node server.js --open",
-    "test": "node --test test/pipeline.test.js"
+    "test": "node --test --test-timeout=60000 test/pipeline.test.js"
   },
   "engines": {
     "node": ">=20"

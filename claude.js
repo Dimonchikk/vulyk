@@ -27,7 +27,7 @@ export async function claudeStatus() {
   const bin = await findClaude();
   if (!bin) return { installed: false, loggedIn: false };
   const loggedIn = await new Promise(ok => {
-    const p = start(bin, ['auth', 'status'], { stdio: 'ignore' });
+    let p; try { p = start(bin, ['auth', 'status'], { stdio: 'ignore' }); } catch { return ok(false); }
     const t = setTimeout(() => { p.kill(); ok(false); }, 15000);
     p.on('error', () => { clearTimeout(t); ok(false); });
     p.on('close', c => { clearTimeout(t); ok(c === 0); });

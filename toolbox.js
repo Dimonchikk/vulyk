@@ -109,10 +109,11 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     return new Promise((ok, no) => {
       const env = { ...process.env }; delete env.ANTHROPIC_API_KEY;
       const win = process.platform === 'win32';
-      const p = spawn(cmd, { cwd, shell: true, env, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Без цього cmd віддає кирилицю в старому кодуванні.
+      const p = spawn(win ? `chcp 65001>nul & ${cmd}` : cmd, { cwd, shell: true, env, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', late = false;
       const add = c => { if (out.length < 60000) out += c; };
-      p.stdout.on('data', add); p.stderr.on('data', add);
+      p.stdout.setEncoding('utf8').on('data', add); p.stderr.setEncoding('utf8').on('data', add);
       const kill = () => { try { win ? spawn('taskkill', ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGKILL'); } catch {} };
       const timer = setTimeout(() => { late = true; kill(); }, 120000);
       signal.addEventListener('abort', kill, { once: true });

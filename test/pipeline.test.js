@@ -44,9 +44,13 @@ const role = p => p.system.startsWith('Ти координатор') ? 'split' :
 async function app(t, script, port, engine = 'api', env = {}) {
   const api = await fakeApi(script);
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-'));
-  const proc = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: port, VULYK_DATA: data, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: api.url, VULYK_DEMO_SPEED: '0.01', VULYK_CLAUDE: path.join(root, 'test', 'fake-claude.mjs'), ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
-  t.after(async () => { proc.kill(); api.close(); await fs.rm(data, { recursive: true, force: true }); });
-  await new Promise(ok => proc.stdout.once('data', ok));
+  let fake = path.join(root, 'test', 'fake-claude.mjs');
+  if (process.platform === 'win32') { // Windows не запускає .mjs напряму
+    const cmd = path.join(data, 'claude.cmd'); await fs.writeFile(cmd, `@"${process.execPath}" "${fake}" %*\r\n`); fake = cmd;
+  }
+  const proc = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: port, VULYK_DATA: data, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: api.url, VULYK_DEMO_SPEED: '0.01', VULYK_CLAUDE: fake, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(async () => { proc.kill(); api.close(); await fs.rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await new Promise((ok, no) => { proc.stdout.once('data', ok); proc.once('exit', c => no(new Error(`сервер не запустився, код ${c}`))); });
   const url = `http://127.0.0.1:${port}`;
   const post = (p, b = {}, headers = {}) => fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: url, ...headers }, body: JSON.stringify(b) });
   const task = async () => (await (await fetch(`${url}/api/state`)).json()).tasks[0];

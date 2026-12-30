@@ -1,0 +1,41 @@
+# Перевіряє встановлювач на чистій Windows: встановлення, запуск, повторне встановлення, видалення.
+$ErrorActionPreference = 'Stop'
+$setup = (Resolve-Path "$PSScriptRoot\..\build\Vulyk-setup.exe").Path
+$app = "$env:LOCALAPPDATA\Programs\Vulyk"
+$data = "$env:LOCALAPPDATA\Vulyk"
+$uk = -join [char[]](0x412, 0x443, 0x43B, 0x438, 0x43A)
+function Check($ok, $what) { if (-not $ok) { throw "FAIL: $what" }; "ok: $what" }
+function Up { try { (Invoke-RestMethod http://127.0.0.1:4317/api/ping -TimeoutSec 3).app -eq 'vulyk' } catch { $false } }
+function Wait($want) { foreach ($i in 1..40) { if ((Up) -eq $want) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
+function Install { $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=desktopicon' -PassThru -Wait; Check ($p.ExitCode -eq 0) 'installed' }
+# Node.js із системи прибираємо з PATH: програма має обійтися власним
+$env:PATH = "$env:WINDIR\System32;$env:WINDIR;$env:WINDIR\System32\WindowsPowerShell\v1.0"
+Check (-not (Get-Command node -ErrorAction SilentlyContinue)) 'no system node'
+Check (-not (Up)) 'port is free'
+
+Install
+Check (Test-Path "$([Environment]::GetFolderPath('Desktop'))\$uk.lnk") 'desktop shortcut'
+Check (Test-Path "$([Environment]::GetFolderPath('Programs'))\$uk.lnk") 'start menu shortcut'
+Start-Process "$app\Vulyk.exe"
+Check (Wait $true) 'started'
+Check ((Invoke-WebRequest http://127.0.0.1:4317/ -UseBasicParsing).StatusCode -eq 200) 'page opens'
+$h = @{ origin = 'http://127.0.0.1:4317' }
+Invoke-RestMethod http://127.0.0.1:4317/api/tasks -Method Post -Headers $h -ContentType 'application/json' -Body '{"brief":"Demo","demo":true}' | Out-Null
+$status = ''
+foreach ($i in 1..60) { $t = (Invoke-RestMethod http://127.0.0.1:4317/api/state).tasks[0]; $status = $t.status; if ($t.ask) { Invoke-RestMethod "http://127.0.0.1:4317/api/tasks/$($t.id)/answer" -Method Post -Headers $h -ContentType 'application/json' -Body (@{ id = $t.ask.id; allow = $true } | ConvertTo-Json) | Out-Null }; if ($status -in 'approval', 'failed') { break }; Start-Sleep 1 }
+Check ($status -eq 'approval') "demo task finished ($status)"
+Check (Test-Path "$data\tasks.json") 'data is kept outside the program folder'
+Start-Process "$app\Vulyk.exe" -Wait
+Check (@(Get-Process Vulyk).Count -eq 1) 'second start opens the same program'
+
+Install
+Check (Wait $false) 'update closes the running program'
+Start-Process "$app\Vulyk.exe"
+Check (Wait $true) 'starts after update'
+Check (@((Invoke-RestMethod http://127.0.0.1:4317/api/state).tasks).Count -eq 1) 'tasks survive the update'
+
+Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+foreach ($i in 1..20) { if (-not (Test-Path "$app\Vulyk.exe")) { break }; Start-Sleep 1 }
+Check (Wait $false) 'uninstall closes the program'
+Check (-not (Test-Path "$app\app")) 'program files are removed'
+Check (Test-Path "$data\tasks.json") 'silent uninstall keeps the tasks'
