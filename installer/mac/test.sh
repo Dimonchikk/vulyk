@@ -31,6 +31,10 @@ done
 check 'demo task finished' '[ "$st" = approval ]'
 check 'data is kept outside the app' '[ -f "$D/tasks.json" ] && [ ! -e "$A/Contents/Resources/app/data" ]'
 sleep 2; screencapture -x build/mac-app.png
+folder() { curl -fs -m 10 -X POST -H "origin: $U" -H 'content-type: application/json' -d "$1" "$U/api/folders"; }
+mkdir -p "$HOME/Vulyk test"
+check 'folder window lists the home folder' 'folder "{\"browse\":true}" | jq -e ".path==\"$HOME\" and ([.dirs[].name]|index(\"Vulyk test\")!=null)" >/dev/null'
+check 'folder is added' '[ "$(folder "{\"path\":\"$HOME/Vulyk test\"}" | jq -r .folder)" = "$HOME/Vulyk test" ]'
 start; sleep 2
 check 'second start keeps one program' '[ "$(pid | wc -l | tr -d " ")" = 1 ] && [ "$(servers)" = 1 ]'
 

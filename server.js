@@ -9,6 +9,7 @@ import { MODELS, TaskError, runTask, runDemo } from './agents.js';
 import { listFiles, safePath, writeFile } from './files.js';
 import { createBrowser } from './browser.js';
 import { checkFolder, createToolbox } from './toolbox.js';
+import { browse } from './folders.js';
 import { claudeStatus, handleMcp } from './claude.js';
 import { demoPart, overlap, projectText, reviewWave, splitEpic } from './epics.js';
 
@@ -303,15 +304,15 @@ async function route(req, res) {
   }
   if (area === 'folders' && req.method === 'POST') {
     const b = await body(req);
+    let full;
+    if (b.browse === true) { try { return json(res, await browse(b.path, DATA)); } catch (e) { throw new HttpError(400, e.message); } }
     if (b.remove) settings.folders = settings.folders.filter(f => f !== b.remove);
     else {
-      const picked = b.pick === true ? await pickFolder() : b.path;
-      if (!picked) return json(res, { cancelled: true });
-      let full; try { full = await checkFolder(picked, DATA); } catch (e) { throw new HttpError(400, e.message); }
+      try { full = await checkFolder(b.path, DATA); } catch (e) { throw new HttpError(400, e.message); }
       if (!settings.folders.includes(full)) settings.folders.push(full);
     }
     await persist('settings.json', settings); changed();
-    return json(res, { ok: true, folder: settings.folders.at(-1) });
+    return json(res, { ok: true, folder: full });
   }
   if (area === 'settings' && req.method === 'POST') {
     const b = await body(req);
@@ -379,18 +380,6 @@ async function route(req, res) {
   throw new HttpError(404, 'Не знайдено.');
 }
 
-function capture(cmd, args) {
-  return new Promise(ok => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: false });
-    let out = ''; p.stdout.setEncoding('utf8').on('data', c => { out += c; });
-    p.on('error', () => ok('')); p.on('close', () => ok(out.trim()));
-  });
-}
-function pickFolder() {
-  if (process.platform === 'darwin') return capture('osascript', ['-e', 'POSIX path of (choose folder with prompt "Папка для агентів")']);
-  if (process.platform === 'win32') return capture('powershell', ['-NoProfile', '-STA', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;$o=New-Object System.Windows.Forms.Form;$o.TopMost=$true;$d=New-Object System.Windows.Forms.FolderBrowserDialog;if($d.ShowDialog($o) -eq "OK"){$d.SelectedPath}']);
-  return capture('zenity', ['--file-selection', '--directory']);
-}
 function openApp() {
   const url = ORIGINS[0];
   // На Windows відкриваємо окремим вікном через Edge, на інших системах у браузері.

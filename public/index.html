@@ -51,7 +51,7 @@
       <div class="world"><span class="core"><b>Координатор</b><span></span></span></div>
       <div class="zoom"><button class="quiet" aria-label="Зменшити">−</button><button class="quiet" aria-label="Збільшити">+</button><button class="quiet">Показати все</button></div>
     </div>
-    <div id="journal"><h2>Журнал</h2><ul class="log"></ul></div>
+    <div id="journal"><h2>Журнал <span id="live"></span></h2><ul></ul></div>
   </section>
   <section id="office" aria-label="Офіс агентів" hidden>
     <div id="stage"><canvas id="canvas" width="480" height="302" aria-hidden="true"></canvas><div id="labels"></div><div id="folders-map"></div></div>
@@ -85,6 +85,18 @@
     </fieldset>
     <div class="bar"><span class="grow"></span><button type="button" id="settings-close" class="quiet">Скасувати</button><button class="primary">Зберегти</button></div>
   </form>
+</dialog>
+<dialog id="browse" aria-labelledby="browse-title">
+  <h2 id="browse-title">Виберіть папку</h2>
+  <div class="panes">
+    <nav id="places" aria-label="Місця на комп’ютері"></nav>
+    <div class="inside">
+      <div class="path"><button type="button" id="browse-up" class="quiet" aria-label="На рівень вище">↑</button><span id="browse-path"></span></div>
+      <div id="dirs"></div>
+    </div>
+  </div>
+  <p id="browse-note" class="hint" role="status"></p>
+  <div class="bar"><span class="grow"></span><button type="button" id="browse-close" class="quiet">Скасувати</button><button type="button" id="browse-ok" class="primary">Вибрати цю папку</button></div>
 </dialog>
 <div id="toast" role="status"></div>
 <script type="module" src="/app.js"></script>

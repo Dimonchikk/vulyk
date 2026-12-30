@@ -4,17 +4,17 @@ import { createMap } from '/map.js';
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k != null && k !== false)); return n; };
 const COLUMNS = [
-  { name: 'Черга', of: ['queued', 'later'], empty: 'Нових завдань немає.' },
-  { name: 'В роботі', of: ['planning', 'working', 'reviewing', 'running', 'checked'], empty: 'Агенти вільні.' },
-  { name: 'Потрібні ви', of: ['approval', 'failed', 'check', 'accept'], cls: 'yours', empty: 'Тут з’являться результати на ваше рішення.' },
-  { name: 'Готово', of: ['done'], empty: 'Ще нічого не прийнято.' },
+  { name: 'Черга', of: ['queued', 'later'], empty: 'Нові завдання чекають тут, поки звільниться агент.' },
+  { name: 'В роботі', of: ['planning', 'working', 'reviewing', 'running', 'checked'], empty: 'Один агент складає план, другий робить, третій перевіряє.' },
+  { name: 'Потрібні ви', of: ['approval', 'failed', 'check', 'accept'], cls: 'yours', empty: 'Ви дивитеся результат: прийняти чи повернути із зауваженням.' },
+  { name: 'Готово', of: ['done'], empty: 'Прийняті роботи. Відкрийте картку, щоб узяти файли.' },
 ];
 const STATUS = { queued: 'У черзі', planning: 'Складає план', working: 'Виконує', reviewing: 'Перевіряє', approval: 'Чекає на ваше рішення', failed: 'Зупинено', done: 'Прийнято', later: 'Чекає на свою хвилю', checked: 'Перевірено, чекає на решту хвилі', running: 'Агенти працюють', check: 'План чекає на вас', accept: 'Чекає на ваше рішення' };
 const WHO = { plan: 'Планувальник', work: 'Виконавець', review: 'Контролер', you: 'Ви', system: 'Програма', lead: 'Координатор', arch: 'Архітектор' };
 let state = { tasks: [], epics: [], settings: {}, models: [] }, openId = null, sections = {}, attached = [], returnFocus = null;
 
 let toastTimer;
-function toast(text) { $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4500); }
+function toast(text) { (document.querySelector('dialog[open]') || document.body).append($('toast')); $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4500); }
 async function api(path, data, method = 'POST') {
   try {
     const r = await fetch(`/api/${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data ?? {}) });
@@ -31,18 +31,41 @@ let shown = 'board';
 function view(name) {
   shown = name;
   for (const v of ['board', 'map', 'office']) { $(v).hidden = v !== name; $(`to-${v}`).setAttribute('aria-pressed', v === name); }
-  document.querySelector('main').classList.toggle('wide', name === 'map');
+  document.querySelector('main').classList.toggle('wide', name !== 'board');
   office.show(name === 'office'); map.show(name === 'map'); if (name === 'map') renderMap(); store('view', name);
 }
 for (const v of ['board', 'map', 'office']) $(`to-${v}`).onclick = () => view(v);
+const ICONS = {
+  plan: '<path d="M7.5 5.5h8M7.5 10h8M7.5 14.5h8M4 5.5h.01M4 10h.01M4 14.5h.01"/>', work: '<path d="M4 16l.8-3.4L13 4.4l2.6 2.6-8.2 8.2zM11.3 6.1l2.6 2.6"/>',
+  review: '<path d="M4.5 10.5l3.7 3.7L15.5 6.5"/>', you: '<circle cx="10" cy="7" r="2.8"/><path d="M4.5 16c.7-3 2.8-4.3 5.5-4.3s4.8 1.3 5.5 4.3"/>',
+  system: '<path d="M10 5v6M10 14.5h.01"/>', lead: '<circle cx="10" cy="5" r="2"/><circle cx="5" cy="15" r="2"/><circle cx="15" cy="15" r="2"/><path d="M9 6.8L6 13.2M11 6.8l3 6.4"/>', arch: '<path d="M10 3.5l6.5 3.5L10 10.5 3.5 7zM3.5 11l6.5 3.5 6.5-3.5"/>',
+};
+const badge = who => el('i', { className: 'who', innerHTML: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[who] || ICONS.system}</svg>` });
+const dayName = at => { const d = new Date(at), n = new Date(), ago = Math.round((new Date(n).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5); return ago < 1 ? 'Сьогодні' : ago === 1 ? 'Учора' : d.toLocaleDateString('uk', { day: 'numeric', month: 'long' }); };
+const FIRST = [['plan', 'Складе план і критерії'], ['work', 'Зробить роботу'], ['review', 'Перевірить результат']];
 let journalKey = '';
 function renderMap() {
   map.update(state);
-  const rows = [...state.epics.map(t => [t, `№${t.num}`]), ...state.tasks.map(t => [t, `№${t.num}`])].flatMap(([t, num]) => t.log.slice(-60).map(l => ({ ...l, t, num }))).sort((a, b) => b.at - a.at).slice(0, 80);
-  const key = rows.length ? `${rows.length}${rows[0].at}${rows[0].text}${rows[0].t.id}` : 'empty';
+  const busy = state.tasks.filter(t => ['planning', 'working', 'reviewing'].includes(t.status)).length;
+  $('live').textContent = busy ? `Працюють: ${busy}` : ''; $('live').className = busy ? 'on' : '';
+  const rows = [...state.epics, ...state.tasks].flatMap(t => t.log.slice(-60).map(l => ({ ...l, t }))).sort((a, b) => b.at - a.at).slice(0, 80);
+  const key = rows.length ? `${rows.length}${rows[0].at}${rows[0].text}${rows[0].t.id}${dayName(rows[0].at)}` : 'empty';
   if (key === journalKey) return; journalKey = key;
-  $('journal').querySelector('ul').replaceChildren(...rows.length ? rows.map(l => el('li', {}, el('time', { textContent: new Date(l.at).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) }),
-    el('button', { textContent: l.num, title: l.t.title, onclick: () => open(l.t.id) }), el('b', { textContent: WHO[l.who] }), el('span', { textContent: l.text }))) : [el('p', { className: 'empty', textContent: 'Тут з’являться дії агентів.' })]);
+  const list = $('journal').querySelector('ul'); $('journal').classList.toggle('blank', !rows.length);
+  if (!rows.length) return list.replaceChildren(el('li', { className: 'intro' }, el('strong', { textContent: 'Поки що тихо' }), el('p', { textContent: 'Доручіть завдання, і тут буде видно кожен крок агентів.' })),
+    ...FIRST.map(([who, text]) => el('li', { className: `step ${who}` }, badge(who), el('div', {}, el('b', { textContent: WHO[who] }), el('p', {}, el('span', { textContent: text }))))));
+  // Кілька дій поспіль того самого агента показуємо одним блоком.
+  const out = []; let day, last, lines;
+  for (const l of rows) {
+    const d = dayName(l.at);
+    if (d !== day) { out.push(el('li', { className: 'day', textContent: d })); day = d; last = null; }
+    if (last?.t !== l.t || last.who !== l.who) {
+      lines = el('div', {}, el('div', { className: 'head' }, el('b', { textContent: WHO[l.who] }), el('button', { textContent: `№${l.t.num}`, title: l.t.title, onclick: () => open(l.t.id) })));
+      out.push(el('li', { className: `step ${l.who}` }, badge(l.who), lines));
+    }
+    lines.append(el('p', {}, el('span', { textContent: l.text }), el('time', { textContent: new Date(l.at).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) }))); last = l;
+  }
+  list.replaceChildren(...out);
 }
 $('theme').onclick = () => { const d = document.documentElement.dataset; d.theme = d.theme === 'dark' ? 'light' : 'dark'; store('theme', d.theme); office.repaint(); };
 
@@ -84,12 +107,13 @@ function card(t) {
   return b;
 }
 function renderBoard() {
-  const focus = document.activeElement?.dataset?.id;
+  const focus = document.activeElement?.dataset?.id, tops = [...$('board').children].map(c => c.scrollTop);
   $('board').replaceChildren(...COLUMNS.map(c => {
     const list = [...state.epics, ...state.tasks.filter(t => !t.epic || !['done'].includes(t.status))].filter(t => c.of.includes(t.status)).sort((a, b) => a.createdAt - b.createdAt);
     if (c.name !== 'Черга') list.reverse();
     return el('div', { className: `col ${c.cls || ''}${list.length ? ' has' : ''}` }, el('h2', {}, c.name, el('span', { textContent: list.length })), ...(list.length ? list.map(card) : [el('p', { className: 'empty', textContent: c.empty })]));
   }));
+  [...$('board').children].forEach((c, i) => { c.scrollTop = tops[i] || 0; });
   if (focus) $('board').querySelector(`[data-id="${focus}"]`)?.focus();
 }
 
@@ -218,7 +242,7 @@ function renderDrawer() {
 }
 function open(id) { returnFocus = id; openId = id; sections = {}; $('drawer').replaceChildren(); $('drawer').hidden = false; renderDrawer(); $('drawer').scrollTop = 0; $('drawer-close')?.focus(); }
 function close() { openId = null; $('drawer').hidden = true; if (returnFocus) $(shown).querySelector(`[data-id="${returnFocus}"]`)?.focus(); returnFocus = null; }
-addEventListener('keydown', e => { if (e.key === 'Escape' && !$('folders').hidden) { toggleFolders(false); $('folders-open').focus(); } else if (e.key === 'Escape' && openId && !$('settings').open) close(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('browse').open) return; if (e.key === 'Escape' && !$('folders').hidden) { toggleFolders(false); $('folders-open').focus(); } else if (e.key === 'Escape' && openId && !$('settings').open) close(); });
 
 const picked = new Set(), use = { browser: false, commands: false, epic: false };
 const base = p => p.split(/[\\/]/).filter(Boolean).at(-1);
@@ -252,11 +276,31 @@ function renderFolders() {
     el('label', { title: f }, el('input', { type: 'checkbox', checked: picked.has(f), onchange: e => { e.target.checked ? picked.add(f) : picked.delete(f); renderAccess(); } }), el('span', { textContent: f })),
     el('button', { type: 'button', className: 'link', textContent: 'Прибрати', onclick: () => api('folders', { remove: f }) })));
   $('folders').replaceChildren(...rows.length ? rows : [el('p', { className: 'hint', textContent: 'Виберіть папки, з якими агент може працювати. До решти файлів доступу не буде.' })],
-    el('div', { className: 'add' }, el('button', { type: 'button', className: 'quiet', textContent: 'Вибрати…', onclick: () => addFolder({ pick: true }) }), path, el('button', { type: 'button', className: 'quiet', textContent: 'Додати', onclick: add })));
+    el('div', { className: 'add' }, el('button', { type: 'button', className: 'quiet', textContent: 'Вибрати…', onclick: () => goTo() }), path, el('button', { type: 'button', className: 'quiet', textContent: 'Додати', onclick: add })));
 }
+// Власне вікно вибору: системне з фонової програми може сховатися позаду або не відкритися.
+let here = null, turn = 0;
+async function goTo(path) {
+  const mine = ++turn, first = !$('browse').open;
+  if (first) { here = null; $('places').replaceChildren(); $('dirs').replaceChildren(); $('browse-path').textContent = ''; $('browse-ok').disabled = $('browse-up').disabled = true; $('browse').showModal(); }
+  const wait = setTimeout(() => { if (mine === turn) { $('browse-note').className = 'hint'; $('browse-note').textContent = state.settings.platform === 'darwin' ? 'Відкриваю… Якщо Mac запитає про доступ до папки, натисніть «Дозволити».' : 'Відкриваю…'; } }, 700);
+  const out = await api('folders', { browse: true, path }); clearTimeout(wait);
+  if (mine !== turn || !$('browse').open) return;
+  if (!out) { if (first) $('browse').close(); return; }
+  here = out;
+  $('browse-path').textContent = out.path; $('browse-note').textContent = out.blocked || ''; $('browse-note').className = out.blocked ? 'hint no' : 'hint';
+  $('browse-up').disabled = !out.parent; $('browse-ok').disabled = Boolean(out.blocked);
+  const go = d => el('button', { type: 'button', title: d.path, onclick: () => goTo(d.path) }, el('i'), el('span', { textContent: d.name }));
+  $('places').replaceChildren(...out.places.map(p => { const b = go(p); if (p.path === out.path) b.setAttribute('aria-current', 'true'); return b; }));
+  $('dirs').replaceChildren(...out.dirs.length ? out.dirs.map(go) : [el('p', { className: 'empty', textContent: out.blocked ? '' : 'Усередині немає інших папок.' })]);
+  $('dirs').scrollTop = 0; (first || !$('browse').contains(document.activeElement)) && ($('dirs').querySelector('button') || $('browse-close')).focus();
+}
+$('browse-up').onclick = () => here?.parent && goTo(here.parent);
+$('browse-close').onclick = () => $('browse').close();
+$('browse-ok').onclick = async () => { const p = here.path; $('browse').close(); await addFolder({ path: p }); };
 function toggleFolders(on) { $('folders').hidden = !on; $('folders-open').setAttribute('aria-expanded', on); if (on) { folderKey = ''; renderFolders(); } }
 $('folders-open').onclick = () => toggleFolders($('folders').hidden);
-addEventListener('pointerdown', e => { if (!e.target.closest('.pop')) toggleFolders(false); });
+addEventListener('pointerdown', e => { if (!e.target.closest('.pop, dialog')) toggleFolders(false); });
 for (const k of ['browser', 'commands', 'epic']) $(`use-${k}`).onclick = () => { use[k] = !use[k]; renderAccess(); };
 $('attach').onchange = e => { attached = [...e.target.files]; renderAccess(); };
 const read = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok({ name: f.name, data: r.result.split(',')[1] || '' }); r.onerror = () => no(r.error); r.readAsDataURL(f); });
@@ -307,6 +351,12 @@ form.onsubmit = async e => {
   if (await api('settings', { engine: form.engine.value, apiKey: form.apiKey.value, model: form.model.value, effort: form.effort.value, parallel: +form.parallel.value, maxReworks: +form.maxReworks.value, budget: +form.budget.value, webSearch: form.webSearch.checked })) { form.apiKey.value = ''; $('settings').close(); toast('Збережено'); }
 };
 
+// Людина увійшла в Claude в іншому вікні й повернулася: перевіряємо самі.
+let checkedAt = 0;
+addEventListener('focus', () => {
+  if (state.settings.ready !== false || state.settings.engine !== 'claude' || Date.now() - checkedAt < 5000) return;
+  checkedAt = Date.now(); fetch('/api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
+});
 function connect() {
   const events = new EventSource('/api/events');
   events.onmessage = e => {
@@ -320,6 +370,7 @@ function connect() {
   };
   events.onerror = () => {
     $('offline').hidden = false;
+    $('link').classList.remove('on'); $('link').lastElementChild.textContent = 'Немає зв’язку'; $('link').setAttribute('aria-label', 'Немає зв’язку');
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000); // браузер здався: пробуємо самі
   };
 }

@@ -5,7 +5,7 @@ import { listFiles, safePath, readForAgent, writeFile, replaceInFile } from './f
 import { checkUrl, snapshot } from './browser.js';
 import { covers } from './epics.js';
 
-const SECRET = /(^|[\\/])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.claude|\.anthropic|\.config|\.netrc|\.npmrc|\.git-credentials|Keychains|AppData|Application Support|Cookies|Login Data|\.env[^\\/]*|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|kdbx|p12|pfx))([\\/]|$)/i;
+export const SECRET = /(^|[\\/])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.claude|\.anthropic|\.config|\.netrc|\.npmrc|\.git-credentials|Keychains|AppData|Application Support|Cookies|Login Data|\.env[^\\/]*|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|kdbx|p12|pfx))([\\/]|$)/i;
 
 const str = description => ({ type: 'string', description });
 const tool = (name, description, properties = {}, required = Object.keys(properties)) => ({ name, description, input_schema: { type: 'object', properties, required, additionalProperties: false } });
@@ -33,7 +33,8 @@ const BROWSER = [
 ];
 
 export async function checkFolder(raw, dataDir) {
-  if (typeof raw !== 'string' || !path.isAbsolute(raw)) throw new Error('Потрібен повний шлях до папки.');
+  raw = typeof raw === 'string' ? raw.trim().replace(/^"(.*)"$/, '$1') : ''; // Windows копіює шлях у лапках
+  if (!path.isAbsolute(raw)) throw new Error('Потрібен повний шлях до папки.');
   let full;
   try { full = await fs.realpath(raw); if (!(await fs.stat(full)).isDirectory()) throw 0; } catch { throw new Error('Такої папки немає.'); }
   const data = await fs.realpath(dataDir);

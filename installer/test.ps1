@@ -25,6 +25,15 @@ $status = ''
 foreach ($i in 1..60) { $t = (Invoke-RestMethod http://127.0.0.1:4317/api/state).tasks[0]; $status = $t.status; if ($t.ask) { Invoke-RestMethod "http://127.0.0.1:4317/api/tasks/$($t.id)/answer" -Method Post -Headers $h -ContentType 'application/json' -Body (@{ id = $t.ask.id; allow = $true } | ConvertTo-Json) | Out-Null }; if ($status -in 'approval', 'failed') { break }; Start-Sleep 1 }
 Check ($status -eq 'approval') "demo task finished ($status)"
 Check (Test-Path "$data\tasks.json") 'data is kept outside the program folder'
+function Folder($b) { Invoke-RestMethod http://127.0.0.1:4317/api/folders -Method Post -Headers $h -ContentType 'application/json; charset=utf-8' -Body ($b | ConvertTo-Json) }
+$desk = [Environment]::GetFolderPath('Desktop')
+$b = Folder @{ browse = $true }
+Check (($b.path -eq $env:USERPROFILE) -and ($b.dirs.Count -gt 0)) 'folder window opens in the user folder'
+Check ((@($b.places.path) -contains $desk) -and (@($b.places.path) -contains 'C:\')) 'desktop and disks are listed'
+New-Item -ItemType Directory "$desk\Vulyk test" -Force | Out-Null
+Check (@((Folder @{ browse = $true; path = $desk }).dirs.name) -contains 'Vulyk test') 'folders inside are listed'
+Check ((Folder @{ path = "$desk\Vulyk test" }).folder -eq "$desk\Vulyk test") 'folder is added'
+Check ((Folder @{ browse = $true; path = 'C:\Windows' }).blocked) 'system folder cannot be chosen'
 Start-Process "$app\Vulyk.exe" -Wait
 Check (@(Get-Process Vulyk).Count -eq 1) 'second start opens the same program'
 

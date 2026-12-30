@@ -151,6 +151,28 @@ test('папки: межі, секрети, копії перед зміною',
   await assert.rejects(checkFolder(dataDir, dataDir), /службові/);
 });
 
+test('вибір папки: лише видимі папки, системні місця не вибираються', async t => {
+  const a = await app(t, () => say(''), 4399);
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.homedir(), 'vulyk-test-')));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  for (const d of ['Фото 10', 'Фото 2', '.ssh', '.git']) await fs.mkdir(path.join(base, d));
+  await fs.writeFile(path.join(base, 'файл.txt'), 'x');
+  const go = async p => (await a.post('/api/folders', { browse: true, path: p })).json();
+  const first = await go();
+  assert.ok(first.places.length > 1); assert.ok(first.places.some(p => p.path === os.homedir()));
+  const here = await go(base);
+  assert.deepEqual(here.dirs.map(d => d.name), ['Фото 2', 'Фото 10']);
+  assert.equal(here.blocked, null); assert.equal(here.parent, path.dirname(base));
+  const disk = await go(path.parse(base).root);
+  assert.match(disk.blocked, /диск/); assert.equal(disk.parent, null);
+  assert.match((await go(path.join(base, 'немає'))).blocked, /немає/);
+  assert.equal((await a.post('/api/folders', { browse: true }, { origin: 'http://evil.test' })).status, 403);
+  // Повторний вибір повертає саме цю папку, а шлях у лапках (так копіює Windows) теж підходить
+  const pick = async p => (await (await a.post('/api/folders', { path: p })).json()).folder;
+  const one = here.dirs[0].path, two = here.dirs[1].path;
+  assert.equal(await pick(one), one); assert.equal(await pick(two), two); assert.equal(await pick(`"${one}"`), one);
+});
+
 test('команди: лапки, кілька команд, кирилиця, код завершення', async t => {
   const { base, call } = await box(t);
   await fs.writeFile(path.join(base, 'data', 'task', 'мій файл.txt'), 'вміст');
