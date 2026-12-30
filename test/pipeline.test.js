@@ -155,6 +155,20 @@ test('папки: межі, секрети, копії перед зміною',
   await assert.rejects(checkFolder(dataDir, dataDir), /службові/);
 });
 
+test('папки: розміри, дати, типи й точні копії', async t => {
+  const { base, call } = await box(t), mine = path.join(base, 'мої'), big = Buffer.alloc(3 * 1048576, 1);
+  await fs.mkdir(path.join(mine, 'фото')); await fs.writeFile(path.join(mine, 'програма.exe'), big);
+  await fs.writeFile(path.join(mine, 'a.jpg'), 'однакове'); await fs.writeFile(path.join(mine, 'фото', 'b.jpg'), 'однакове'); await fs.writeFile(path.join(mine, 'c.jpg'), 'однаковЕ');
+  await fs.writeFile(path.join(mine, '.env'), 'секрет'); await fs.symlink(path.join(base, 'чужі'), path.join(mine, 'посилання'));
+  await fs.utimes(path.join(mine, 'програма.exe'), new Date(2026, 4, 12, 12), new Date(2026, 4, 12, 12));
+  assert.match(await call('list_folder', { path: mine }), /програма\.exe \| 3\.0 МБ \| 2026-05-12/);
+  const s = await call('folder_summary', { path: mine });
+  assert.match(s, /Файлів: 4, папок усередині: 1, разом 3\.0 МБ/); assert.match(s, /\.jpg: 3, /); assert.match(s, /Найбільші[^\n]*\nпрограма\.exe \| 3\.0 МБ \| 2026-05-12/);
+  const copies = s.split('Точні копії')[1];
+  assert.match(copies, /a\.jpg .* = фото\/b\.jpg/); assert.doesNotMatch(copies, /c\.jpg/); assert.doesNotMatch(s, /\.env/);
+  await assert.rejects(call('folder_summary', { path: path.join(base, 'чужі') }), /Немає доступу/);
+});
+
 test('вибір папки: лише видимі папки, системні місця не вибираються', async t => {
   const a = await app(t, () => say(''), 4399);
   const base = await fs.realpath(await fs.mkdtemp(path.join(os.homedir(), 'vulyk-test-')));

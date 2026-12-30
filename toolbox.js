@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { listFiles, safePath, readForAgent, writeFile, replaceInFile } from './files.js';
+import { dateText, listFiles, safePath, readForAgent, sizeText, summarize, writeFile, replaceInFile } from './files.js';
 import { checkUrl, snapshot } from './browser.js';
 import { covers } from './epics.js';
 
@@ -12,7 +12,8 @@ const tool = (name, description, properties = {}, required = Object.keys(propert
 const P = str('Шлях: відносний у папці завдання або повний у дозволеній папці');
 const READ = [
   tool('list_files', 'Показує всі файли в папці завдання.'),
-  tool('list_folder', 'Показує вміст однієї папки.', { path: P }),
+  tool('list_folder', 'Показує вміст однієї папки: назву, розмір і дату зміни кожного файлу.', { path: P }),
+  tool('folder_summary', 'Рахує все в папці разом із вкладеними: кількість і розмір за типами, найбільші файли, точні копії файлів. Нічого не змінює.', { path: P }),
   tool('read_file', 'Читає файл: текст, зображення або PDF. Довгий текст читається частинами через offset.', { path: P, offset: { type: 'integer', description: 'З якого символу читати' } }, ['path']),
 ];
 const WRITE = [
@@ -131,7 +132,17 @@ export function createToolbox({ dir, taskId, access, dataDir, backupDir, browser
     async list_folder({ path: p }) {
       const { full } = await locate(p); log(`Переглядає ${path.basename(full)}`);
       const items = await fs.readdir(full, { withFileTypes: true });
-      return items.slice(0, 1000).map(i => i.name + (i.isDirectory() ? '/' : '')).join('\n') + (items.length > 1000 ? `\n[ще ${items.length - 1000}]` : '') || 'Папка порожня.';
+      const rows = await Promise.all(items.slice(0, 1000).map(async i => {
+        if (i.isDirectory()) return `${i.name}/`;
+        const st = i.isFile() && await fs.stat(path.join(full, i.name)).catch(() => null);
+        return st ? `${i.name} | ${sizeText(st.size)} | ${dateText(st.mtime)}` : i.name;
+      }));
+      return rows.join('\n') + (items.length > 1000 ? `\n[ще ${items.length - 1000}]` : '') || 'Папка порожня.';
+    },
+    async folder_summary({ path: p }) {
+      const { root, full } = await locate(p); log(`Рахує файли в ${path.basename(full)}`);
+      const data = await fs.realpath(dataDir), own = root === dir;
+      return summarize(full, { signal, skip: f => !own && (SECRET.test(path.relative(root, f)) || f === data || f.startsWith(data + path.sep)) });
     },
     async read_file({ path: p, offset }) { const { root, full } = await locate(p); log(`Читає ${path.basename(full)}`); return readForAgent(root, full, Number.isInteger(offset) && offset > 0 ? offset : 0); },
     async write_file({ path: p, content }) { const l = await target(p); if (!l.own) await backup(l.full); await writeFile(l.root, l.full, content); log(`Записує ${path.basename(l.full)}`); return 'Збережено.'; },

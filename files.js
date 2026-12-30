@@ -1,5 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 
 const MEDIA = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const PAGE = 100_000;
@@ -36,6 +39,53 @@ export async function listFiles(root) {
   }
   await walk(root, '');
   return out;
+}
+
+export const sizeText = n => n < 1024 ? `${n} Б` : n < 1048576 ? `${(n / 1024).toFixed(1)} КБ` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} МБ` : `${(n / 1073741824).toFixed(2)} ГБ`;
+export const dateText = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Підсумок папки разом із вкладеними: типи, найбільші файли й точні копії. Нічого не змінює.
+export async function summarize(root, { skip, signal, maxFiles = 20000, maxHash = 3e9, maxTime = 60000 }) {
+  const end = Date.now() + maxTime;
+  const files = []; let folders = 0, hidden = 0, cut = false;
+  const queue = [root];
+  while (queue.length && !cut) {
+    signal.throwIfAborted();
+    const dir = queue.shift(), items = await fs.readdir(dir, { withFileTypes: true }).catch(() => { hidden++; return []; });
+    for (const it of items) {
+      const full = path.join(dir, it.name);
+      if (skip(full)) hidden++;
+      else if (it.isDirectory()) { folders++; queue.push(full); }
+      else if (it.isFile()) {
+        if (files.length >= maxFiles) { cut = true; break; }
+        const st = await fs.stat(full).catch(() => null);
+        if (st) files.push({ path: path.relative(root, full).split(path.sep).join('/'), full, size: st.size, date: st.mtime, local: st.blocks !== 0 || st.size < 4096 }); else hidden++;
+      }
+    }
+  }
+  const total = files.reduce((n, f) => n + f.size, 0), types = new Map(), sizes = new Map();
+  for (const f of files) {
+    const type = path.extname(f.path).toLowerCase() || 'без розширення', t = types.get(type) || { n: 0, size: 0 };
+    t.n++; t.size += f.size; types.set(type, t);
+    // Файли, що лежать лише в хмарі, не читаємо: інакше OneDrive почав би їх завантажувати
+    if (f.size && f.local) sizes.set(f.size, [...sizes.get(f.size) || [], f]);
+  }
+  const same = new Map(); let read = 0, unchecked = 0;
+  for (const group of [...sizes.values()].filter(g => g.length > 1)) for (const f of group) {
+    if (read + f.size > maxHash || Date.now() > end) { unchecked++; continue; }
+    read += f.size;
+    const h = createHash('sha256');
+    try { await pipeline(createReadStream(f.full), h, { signal }); } catch { signal.throwIfAborted(); unchecked++; continue; }
+    const key = h.digest('hex'); same.set(key, [...same.get(key) || [], f]);
+  }
+  const copies = [...same.values()].filter(g => g.length > 1).sort((a, b) => b[0].size * (b.length - 1) - a[0].size * (a.length - 1));
+  const line = f => `${f.path} | ${sizeText(f.size)} | ${dateText(f.date)}`;
+  return [
+    `Файлів: ${files.length}, папок усередині: ${folders}, разом ${sizeText(total)}.${cut ? ` Файлів більше, пораховано перші ${maxFiles}.` : ''}${hidden ? ` Пропущено закритих або недоступних місць: ${hidden}.` : ''}`,
+    `\nЗа типами:\n${[...types].sort((a, b) => b[1].size - a[1].size).slice(0, 60).map(([t, v]) => `${t}: ${v.n}, ${sizeText(v.size)}`).join('\n') || 'немає'}`,
+    `\nНайбільші файли (розмір, дата зміни):\n${[...files].sort((a, b) => b.size - a.size).slice(0, 30).map(line).join('\n') || 'немає'}`,
+    `\nТочні копії, порівняно за вмістом:\n${copies.slice(0, 50).map(g => `${sizeText(g[0].size)}: ${g.map(f => `${f.path} (${dateText(f.date)})`).join(' = ')}`).join('\n') || 'немає'}${copies.length > 50 ? `\n[ще груп: ${copies.length - 50}]` : ''}${unchecked ? `\nНе порівняно файлів: ${unchecked}.` : ''}`,
+  ].join('\n');
 }
 
 export async function readForAgent(root, rel, offset = 0) {
