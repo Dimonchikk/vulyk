@@ -26,7 +26,7 @@ function installed() {
   return app && !/^\/Volumes\/|\/AppTranslocation\//.test(app) && process.ppid > 1 ? { app, pid: process.ppid } : null;
 }
 
-export async function download(asset, file, progress = () => {}) {
+export async function download(asset, file, progress = () => {}, cancel) {
   const want = /^sha256:([0-9a-f]{64})$/.exec(asset.digest || '')?.[1];
   if (!want) throw new Error('GitHub не дав контрольної суми.');
   const stop = new AbortController(); let timer;
@@ -34,7 +34,7 @@ export async function download(asset, file, progress = () => {}) {
   const out = createWriteStream(file), hash = createHash('sha256');
   try {
     alive();
-    const r = await fetch(asset.browser_download_url, { signal: stop.signal, headers: { 'user-agent': 'vulyk' } });
+    const r = await fetch(asset.browser_download_url, { signal: cancel ? AbortSignal.any([stop.signal, cancel]) : stop.signal, headers: { 'user-agent': 'vulyk' } });
     if (!r.ok) throw new Error(`Сервер відповів ${r.status}.`);
     let got = 0;
     for await (const part of r.body) { alive(); hash.update(part); got += part.length; if (!out.write(part)) await once(out, 'drain'); progress(Math.min(100, Math.floor(got / asset.size * 100))); }

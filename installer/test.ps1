@@ -34,6 +34,19 @@ New-Item -ItemType Directory "$desk\Vulyk test" -Force | Out-Null
 Check (@((Folder @{ browse = $true; path = $desk }).dirs.name) -contains 'Vulyk test') 'folders inside are listed'
 Check ((Folder @{ path = "$desk\Vulyk test" }).folder -eq "$desk\Vulyk test") 'folder is added'
 Check ((Folder @{ browse = $true; path = 'C:\Windows' }).blocked) 'system folder cannot be chosen'
+# Справжній Claude Code: завантаження, встановлення й відкриття входу без термінала
+$claude = { param($b) Invoke-RestMethod http://127.0.0.1:4317/api/claude -Method Post -Headers $h -ContentType 'application/json' -Body $b }
+Check (-not (Invoke-RestMethod http://127.0.0.1:4317/api/state).settings.claude.installed) 'Claude Code is not here yet'
+& $claude '{"connect":true}' | Out-Null
+$c = $null
+foreach ($i in 1..240) { Start-Sleep 1; $c = (Invoke-RestMethod http://127.0.0.1:4317/api/state).connect; if ($c.link -or $c.error) { break } }
+if (-not $c.link) { $c | ConvertTo-Json }
+Check ($c.link -like 'https://claude.ai/*') 'Claude Code installs itself and opens the sign-in page'
+Check (Test-Path "$env:USERPROFILE\.local\bin\claude.exe") 'Claude Code is in its usual place'
+& $claude '{"cancel":true}' | Out-Null
+foreach ($i in 1..20) { Start-Sleep 1; $s = Invoke-RestMethod http://127.0.0.1:4317/api/state; if ($s.connect.step -eq 'idle') { break } }
+Check (($s.connect.step -eq 'idle') -and $s.settings.claude.installed -and -not $s.settings.ready) 'sign-in can be cancelled'
+Check ($s.settings.browserFound) 'browser for agents is found'
 Start-Process "$app\Vulyk.exe" -Wait
 Check (@(Get-Process Vulyk).Count -eq 1) 'second start opens the same program'
 

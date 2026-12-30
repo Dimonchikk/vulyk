@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { safePath } from '../files.js';
 import { checkFolder, createToolbox } from '../toolbox.js';
 import { download, newer } from '../update.js';
+import { fakeRelease } from './fake-claude-release.mjs';
 import { createBrowser, checkUrl } from '../browser.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -193,6 +194,28 @@ test('оновлення: нова версія видна, пошкоджени
   assert.equal((await ask({ check: true })).version, '99.0.0');
   assert.match((await ask({})).page, /releases/); // не встановлена копія лише веде на сторінку завантаження
   tag = 'v0.0.1'; assert.equal((await ask({ check: true })).version, null);
+});
+
+test('підключення Claude: встановлення, вхід, скасування, пошкоджений файл', { skip: process.platform === 'win32' && 'на Windows це перевіряє встановлювач зі справжнім Claude Code' }, async t => {
+  for (const [port, broken] of [[4401, false], [4402, true]]) {
+    const s = fakeRelease({ broken }).listen(0, '127.0.0.1'); await once(s, 'listening'); t.after(() => s.close());
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vulyk-home-')); t.after(() => fs.rm(home, { recursive: true, force: true }));
+    const a = await app(t, () => say(''), port, 'claude', { HOME: home, PATH: '/usr/bin:/bin', VULYK_CLAUDE: '', VULYK_CLAUDE_RELEASES: `http://127.0.0.1:${s.address().port}` });
+    const st = async () => (await fetch(`${a.url}/api/state`)).json();
+    const until = async f => { for (let i = 0; i < 200; i++) { const x = await st(); if (f(x)) return x; await sleep(50); } assert.fail(JSON.stringify((await st()).connect)); };
+    assert.equal((await st()).settings.claude.installed, false);
+    await a.post('/api/claude', { connect: true });
+    if (broken) { assert.match((await until(x => x.connect.error)).connect.error, /пошкоджено/); assert.equal((await st()).settings.claude.installed, false); continue; }
+    const wait = await until(x => x.connect.link);
+    assert.equal(wait.connect.step, 'login'); assert.equal(wait.connect.link, 'https://claude.ai/oauth/authorize?x=1');
+    await a.post('/api/claude', { cancel: true });
+    const off = await until(x => x.connect.step === 'idle');
+    assert.equal(off.connect.error, null); assert.equal(off.settings.claude.installed, true); assert.equal(off.settings.ready, false);
+    await a.post('/api/claude', { connect: true }); await until(x => x.connect.link);
+    assert.equal((await a.post('/api/claude', { code: 'a b' })).status, 400);
+    await a.post('/api/claude', { code: 'good-code-123' });
+    assert.equal((await until(x => x.connect.step === 'idle')).settings.ready, true);
+  }
 });
 
 test('команди: лапки, кілька команд, кирилиця, код завершення', async t => {

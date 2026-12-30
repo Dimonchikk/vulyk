@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { TaskError } from './agents.js';
 
 const WIN = process.platform === 'win32';
-async function findClaude() {
+export async function findClaude() {
   if (process.env.VULYK_CLAUDE) return process.env.VULYK_CLAUDE;
   const dirs = [...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(WIN && process.env.APPDATA ? [path.join(process.env.APPDATA, 'npm')] : [])];
   for (const d of dirs) for (const n of WIN ? ['claude.exe', 'claude.cmd'] : ['claude']) {
@@ -17,7 +17,7 @@ async function findClaude() {
   }
   return null;
 }
-function start(bin, args, options) {
+export function start(bin, args, options) {
   const env = { ...process.env, MCP_TOOL_TIMEOUT: '7200000' };
   delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN; // щоб працював саме вхід у Claude
   if (/\.cmd$/i.test(bin)) return spawn([bin, ...args].map(a => `"${a}"`).join(' '), { ...options, env, shell: true, windowsHide: true });

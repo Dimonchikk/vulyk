@@ -125,13 +125,6 @@ function section(name, key, build) {
   if (s.key === k) return;
   s.key = k; s.node.replaceChildren(...[build(s.node)].flat().filter(Boolean));
 }
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); }
-  catch { // не всюди є доступ до буфера: копіюємо через тимчасове поле
-    const f = el('textarea', { value: text }), host = document.querySelector('dialog[open]') || document.body; host.append(f); f.select(); document.execCommand('copy'); f.remove();
-  }
-  toast('Скопійовано');
-}
 // Проста розмітка звітів. Усе вставляється лише як текст, тож HTML від агента не виконується.
 const inline = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(t => /^\*\*.+\*\*$/.test(t) ? el('strong', { textContent: t.slice(2, -2) }) : /^`.+`$/.test(t) ? el('code', { textContent: t.slice(1, -1) }) : t);
 function rich(text) {
@@ -322,14 +315,29 @@ $('demo').onclick = () => send(true);
 $('brief').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false); };
 
 const form = $('settings-form');
+// Підключення: «Вулик» усе встановлює сам, людина лише входить у свій акаунт.
+let claudeKey = '';
+function connectClaude() { return api('claude', { connect: true }); }
 function renderClaude() {
-  const { claude, platform } = state.settings, shell = platform === 'win32' ? 'PowerShell' : 'терміналі';
-  const again = el('button', { type: 'button', className: 'quiet', textContent: 'Перевірити', onclick: async () => { again.disabled = true; const c = await api('claude', {}); if (c) { state.settings.claude = c; toast(c.loggedIn ? 'Claude підключено' : c.installed ? 'Ще не виконано вхід' : 'Claude Code не знайдено'); } renderClaude(); } });
-  const code = text => el('div', { className: 'cmd' }, el('code', { textContent: text }), el('button', { type: 'button', className: 'quiet', textContent: 'Копіювати', onclick: () => copy(text) }));
-  if (claude.loggedIn) $('claude-box').replaceChildren(el('p', { textContent: 'Підключено. Агенти працюють через Claude Code на цьому комп’ютері.' }));
-  else if (claude.installed) $('claude-box').replaceChildren(el('p', { textContent: `Claude Code встановлено. Увійдіть у ньому у свій акаунт: виконайте цю команду в ${shell}, а потім натисніть «Перевірити».` }), code('claude auth login'), again);
-  else $('claude-box').replaceChildren(el('p', { textContent: `Потрібна програма Claude Code. Виконайте цю команду в ${shell}, а потім натисніть «Перевірити».` }),
-    code(platform === 'win32' ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash'), again);
+  const { claude, browserFound } = state.settings, c = state.connect, busy = c.step !== 'idle';
+  const key = JSON.stringify([claude, browserFound, c]);
+  if (key === claudeKey) return; claudeKey = key;
+  const at = { download: 0, install: 0, login: 1 }[c.step] ?? -1;
+  const row = (i, ok, name, text, ...more) => el('li', { className: ok ? 'ok' : at === i ? 'now' : '' }, el('i'), el('div', {}, el('b', { textContent: name }), el('p', { textContent: text }), ...more));
+  const bar = el('div', { className: 'meter' }, el('span')); bar.firstChild.style.width = `${c.progress}%`;
+  const code = el('input', { placeholder: 'Код зі сторінки', autocomplete: 'off' }); code.setAttribute('aria-label', 'Код зі сторінки входу');
+  const help = c.step === 'login' && c.link && el('details', {}, el('summary', { textContent: 'Браузер не відкрився або показав код' }),
+    el('p', {}, el('a', { href: c.link, target: '_blank', rel: 'noopener', textContent: 'Відкрити сторінку входу' })),
+    el('div', { className: 'cmd' }, code, el('button', { type: 'button', className: 'quiet', textContent: 'Надіслати', onclick: async () => { if (await api('claude', { code: code.value })) toast('Перевіряю код…'); } })));
+  $('claude-box').replaceChildren(
+    el('ul', { className: 'setup' },
+      row(0, claude.installed, 'Claude Code', claude.installed ? 'Встановлено.' : c.step === 'download' ? `Завантажую: ${c.progress}%` : c.step === 'install' ? 'Встановлюю. Це займе до кількох хвилин.' : 'Програма, через яку працюють агенти. Завантаження до 130 МБ.', c.step === 'download' && bar),
+      row(1, claude.loggedIn, 'Вхід в акаунт', claude.loggedIn ? 'Виконано.' : c.step === 'login' ? 'Відкрив сторінку входу у браузері. Увійдіть там, і все продовжиться само.' : 'Відкрию сторінку Claude у браузері, а ви увійдете.', help),
+      row(2, browserFound, 'Браузер для агентів', browserFound ? 'Edge або Chrome знайдено.' : 'Потрібен Edge або Chrome, лише для завдань на сайтах.', !browserFound && el('p', {}, el('a', { href: 'https://www.google.com/chrome/', target: '_blank', rel: 'noopener', textContent: 'Завантажити Chrome' })))),
+    c.error && el('p', { className: 'no', textContent: c.error }) || '',
+    claude.loggedIn ? el('p', { textContent: 'Усе готово. Агенти працюють через ваш акаунт Claude.' })
+      : busy ? el('button', { type: 'button', className: 'quiet', textContent: 'Скасувати', onclick: () => api('claude', { cancel: true }) })
+      : el('button', { type: 'button', className: 'primary', textContent: c.error ? 'Спробувати ще раз' : claude.installed ? 'Увійти в Claude' : 'Встановити й підключити', onclick: connectClaude }));
 }
 function renderEngine() { const e = form.engine.value; $('claude-box').hidden = e !== 'claude'; $('api-box').hidden = e !== 'api'; form.budget.disabled = e !== 'api'; }
 function openSettings() {
@@ -339,11 +347,12 @@ function openSettings() {
   form.webSearch.checked = s.webSearch; form.apiKey.value = '';
   $('key-hint').textContent = s.hasKey ? 'Ключ додано. Залиште поле порожнім, щоб не змінювати його.' : 'Створіть ключ на platform.claude.com. Він зберігається лише на цьому комп’ютері.';
   $('key-remove').hidden = !s.hasKey;
-  renderClaude(); renderEngine();
+  claudeKey = ''; renderClaude(); renderEngine();
   $('settings').showModal();
 }
 for (const x of form.querySelectorAll('[name=engine]')) x.onchange = renderEngine;
-$('settings-open').onclick = $('link').onclick = openSettings;
+$('settings-open').onclick = openSettings;
+$('link').onclick = () => { openSettings(); if (!state.settings.ready && state.settings.engine === 'claude') connectClaude(); };
 $('settings-close').onclick = () => $('settings').close();
 $('key-remove').onclick = async () => { if (await api('settings', { removeKey: true })) { $('settings').close(); toast('Ключ видалено'); } };
 form.onsubmit = async e => {
@@ -365,9 +374,9 @@ $('update').onclick = async () => { const r = await api('update', {}); if (r?.pa
 $('update-check').onclick = async e => { e.target.disabled = true; const r = await api('update', { check: true }); e.target.disabled = false; if (r) toast(r.version ? `Є версія ${r.version}. Натисніть «Оновити» вгорі.` : 'У вас найновіша версія'); };
 
 // Людина увійшла в Claude в іншому вікні й повернулася: перевіряємо самі.
-let checkedAt = 0, seen = null;
+let checkedAt = 0, seen = null, wasReady = null;
 addEventListener('focus', () => {
-  if (state.settings.ready !== false || state.settings.engine !== 'claude' || Date.now() - checkedAt < 5000) return;
+  if (state.settings.ready !== false || state.settings.engine !== 'claude' || state.connect.step !== 'idle' || Date.now() - checkedAt < 5000) return;
   checkedAt = Date.now(); fetch('/api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
 });
 function connect() {
@@ -377,14 +386,17 @@ function connect() {
     if (seen && seen !== state.version) return location.reload(); seen = state.version; // після оновлення беремо нову сторінку
     $('offline').hidden = true; renderUpdate();
     $('link').classList.toggle('on', state.settings.ready);
-    $('link').lastElementChild.textContent = state.settings.ready ? 'Claude підключено' : 'Підключити Claude';
+    if (wasReady === false && state.settings.ready) toast('Claude підключено'); wasReady = state.settings.ready;
+    const c = state.connect, busy = !state.settings.ready && { check: 'Підключаю…', download: `Завантажую ${c.progress}%`, install: 'Встановлюю…', login: 'Чекаю на вхід' }[c.step];
+    $('link').classList.toggle('busy', Boolean(busy)); $('link').lastElementChild.textContent = state.settings.ready ? 'Claude підключено' : busy || 'Підключити Claude';
+    if ($('settings').open) renderClaude();
     $('link').setAttribute('aria-label', $('link').lastElementChild.textContent);
     renderAsks(); renderBoard(); renderAccess(); office.update(state.tasks, state.settings.parallel); if (shown === 'map') renderMap();
     if (openId) renderDrawer();
   };
   events.onerror = () => {
     $('offline').hidden = false; $('offline').textContent = state.update?.status === 'installing' ? 'Оновлюю «Вулик». За кілька секунд сторінка під’єднається сама.' : 'Програму зупинено. Запустіть «Вулик» знову, і сторінка під’єднається сама.';
-    $('link').classList.remove('on'); $('link').lastElementChild.textContent = 'Немає зв’язку'; $('link').setAttribute('aria-label', 'Немає зв’язку');
+    $('link').classList.remove('on', 'busy'); $('link').lastElementChild.textContent = 'Немає зв’язку'; $('link').setAttribute('aria-label', 'Немає зв’язку');
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000); // браузер здався: пробуємо самі
   };
 }

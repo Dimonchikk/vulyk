@@ -35,6 +35,14 @@ folder() { curl -fs -m 10 -X POST -H "origin: $U" -H 'content-type: application/
 mkdir -p "$HOME/Vulyk test"
 check 'folder window lists the home folder' 'folder "{\"browse\":true}" | jq -e ".path==\"$HOME\" and ([.dirs[].name]|index(\"Vulyk test\")!=null)" >/dev/null'
 check 'folder is added' '[ "$(folder "{\"path\":\"$HOME/Vulyk test\"}" | jq -r .folder)" = "$HOME/Vulyk test" ]'
+# Справжній Claude Code: завантаження, встановлення й відкриття входу без термінала
+claude() { curl -fs -m 10 -X POST -H "origin: $U" -H 'content-type: application/json' -d "$1" "$U/api/claude" >/dev/null; }
+check 'Claude Code is not here yet' '[ "$(state | jq .settings.claude.installed)" = false ]'
+claude '{"connect":true}'
+for _ in $(seq 240); do sleep 1; c=$(state | jq -c .connect); jq -e '.link or .error' <<<"$c" >/dev/null && break; done; echo "$c" | cut -c1-120
+check 'Claude Code installs itself and opens the sign-in page' 'jq -e ".link|startswith(\"https://claude.ai/\")" <<<"$c" >/dev/null && [ -x "$HOME/.local/bin/claude" ]'
+claude '{"cancel":true}'; for _ in $(seq 20); do sleep 1; [ "$(state | jq -r .connect.step)" = idle ] && break; done
+check 'sign-in can be cancelled' '[ "$(state | jq -c "[.connect.step,.settings.claude.installed,.settings.ready]")" = "[\"idle\",true,false]" ]'
 start; sleep 2
 check 'second start keeps one program' '[ "$(pid | wc -l | tr -d " ")" = 1 ] && [ "$(servers)" = 1 ]'
 

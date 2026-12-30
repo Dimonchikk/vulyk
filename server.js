@@ -11,6 +11,7 @@ import { createBrowser } from './browser.js';
 import { checkFolder, createToolbox } from './toolbox.js';
 import { browse } from './folders.js';
 import { createUpdater } from './update.js';
+import { createConnector, hasBrowser } from './connect.js';
 import { claudeStatus, handleMcp } from './claude.js';
 import { demoPart, overlap, projectText, reviewWave, splitEpic } from './epics.js';
 
@@ -36,7 +37,9 @@ for (const t of db.tasks) { t.ask = null; t.access ??= { folders: [], browser: f
 for (const t of [...db.tasks, ...db.epics]) if (ACTIVE.includes(t.status)) Object.assign(t, { status: 'failed', error: 'Програму було закрито під час роботи. Натисніть «Продовжити».' });
 
 const browser = createBrowser(DATA);
-let claude = await claudeStatus();
+let claude = await claudeStatus(), browserFound = await hasBrowser();
+const connector = createConnector({ changed: () => changed(), done: refreshClaude });
+async function refreshClaude() { claude = await claudeStatus(); browserFound = await hasBrowser(); changed(); pump(); }
 const answers = new Map();
 const running = new Map();
 const clients = new Set();
@@ -57,7 +60,7 @@ const ready = () => settings.engine === 'claude' ? claude.loggedIn : hasKey();
 const NOT_READY = 'Спершу підключіть Claude у налаштуваннях.';
 const state = () => {
   const { apiKey, ...rest } = settings;
-  return { version: VERSION, update: updater.info, tasks: db.tasks, epics: db.epics, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
+  return { version: VERSION, update: updater.info, connect: connector.info, tasks: db.tasks, epics: db.epics, settings: { ...rest, hasKey: hasKey(), ready: ready(), claude, browserFound, platform: process.platform }, models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, note: m.note })) };
 };
 let timer;
 function changed() {
@@ -301,8 +304,11 @@ async function route(req, res) {
     return;
   }
   if (area === 'claude' && req.method === 'POST') {
-    await body(req);
-    claude = await claudeStatus(); changed(); pump();
+    const b = await body(req);
+    if (b.connect === true) { connector.start(); return json(res, { ok: true }); }
+    if (b.cancel === true) { connector.cancel(); return json(res, { ok: true }); }
+    if (b.code !== undefined) { try { connector.code(b.code); } catch (e) { throw new HttpError(400, e.message); } return json(res, { ok: true }); }
+    await refreshClaude();
     return json(res, claude);
   }
   if (area === 'update' && req.method === 'POST') {
@@ -415,4 +421,4 @@ server.listen(PORT, '127.0.0.1', () => {
   updater.start(); pump();
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const c of running.values()) c.abort(); await browser.close(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const c of running.values()) c.abort(); connector.cancel(); await browser.close(); process.exit(0); });
